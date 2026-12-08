@@ -246,7 +246,7 @@ static void draw_ssh_settings(const ui_app *app, bool editable) {
     draw_button(UI_SSH_PASSWORD, "Password", app->fonts.body, config->auth == EC_PASSWORD, editable);
     draw_button(UI_SSH_BOTH, "Key or password", app->fonts.body, config->auth == EC_BOTH, editable);
     if (config->auth != EC_PASSWORD) {
-        char status[64], path[EC_PATH + 32];
+        char status[64], path[EC_PATH + 64];
         snprintf(status, sizeof status, "Public keys: %u entries", ec_key_count(config));
         snprintf(path, sizeof path, "Copy .pub keys to:\n%s/authorized_keys", config->state);
         draw_text(UI_TEXT_AUTH_HINT, status, app->fonts.body);
