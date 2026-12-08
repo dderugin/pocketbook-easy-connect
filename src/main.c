@@ -13,6 +13,15 @@ static void stop(int signal_number) {
     stopping = 1;
 }
 
+static void print_web_start(const ec_config *config, const ec_services *services) {
+    if (config->web_auth == EC_WEB_BASIC)
+        printf("WEB Basic Auth username: %s\n", config->web_user);
+    else if (config->web_auth == EC_WEB_NONE)
+        puts("WEB started without authentication.");
+    else
+        printf("WEB access code: %s\n", services->web_code);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--version")) {
         printf("Easy Connect %s (%s)\n", ec_version(), ec_family());
@@ -27,7 +36,7 @@ int main(int argc, char **argv) {
     }
     if (argc <= argument_index) {
         fprintf(stderr,
-                "Usage: easy-connect [--root DIRECTORY] doctor|fingerprint|serve ssh|ftp|both\n");
+                "Usage: easy-connect [--root DIRECTORY] doctor|fingerprint|serve ssh|ftp|web|both\n");
         return 2;
     }
     ec_config config;
@@ -50,30 +59,34 @@ int main(int argc, char **argv) {
     if (!strcmp(command, "background-status") && argc == argument_index) {
         ec_services remote;
         if (ec_background_poll(&config, &remote)) return 1;
-        printf("ssh=%ld ftp=%ld owner=%ld runtime=%s\n", (long)remote.ssh, (long)remote.ftp, (long)remote.controller, config.runtime);
+        printf("ssh=%ld ftp=%ld owner=%ld web=%ld runtime=%s\n", (long)remote.ssh, (long)remote.ftp,
+               (long)remote.controller, (long)remote.web, config.runtime);
         return 0;
     }
     if (!strcmp(command, "background-start") && argc == argument_index + 1) {
         const char *name = argv[argument_index];
-        if (strcmp(name, "ssh") && strcmp(name, "ftp")) return 2;
+        if (strcmp(name, "ssh") && strcmp(name, "ftp") && strcmp(name, "web")) return 2;
         char program[EC_PATH];
         ec_services remote;
         if (ec_path(program, sizeof program, config.root, "bin/easy-connect")) return 1;
-        return ec_background_start(&config, &remote, name, program) != 0;
+        if (ec_background_start(&config, &remote, name, program)) return 1;
+        if (!strcmp(name, "web")) print_web_start(&config, &remote);
+        return 0;
     }
     if (!strcmp(command, "background-stop") && argc == argument_index + 1) {
         const char *name = argv[argument_index];
-        if (strcmp(name, "ssh") && strcmp(name, "ftp") && strcmp(name, "both")) return 2;
         ec_services remote;
-        if (strcmp(name, "ftp") && ec_background_stop(&config, &remote, "ssh")) return 1;
-        if (strcmp(name, "ssh") && ec_background_stop(&config, &remote, "ftp")) return 1;
-        return 0;
+        if (!strcmp(name, "both")) {
+            if (ec_background_stop(&config, &remote, "ssh")) return 1;
+            return ec_background_stop(&config, &remote, "ftp") != 0;
+        }
+        if (strcmp(name, "ssh") && strcmp(name, "ftp") && strcmp(name, "web")) return 2;
+        return ec_background_stop(&config, &remote, name) != 0;
     }
-    if (strcmp(command, "serve") || argc != argument_index + 1 ||
-        (strcmp(argv[argument_index], "ssh") && strcmp(argv[argument_index], "ftp") &&
-         strcmp(argv[argument_index], "both"))) {
-        return 2;
-    }
+    if (strcmp(command, "serve") || argc != argument_index + 1) return 2;
+    const char *name = argv[argument_index];
+    bool both = !strcmp(name, "both");
+    if (!both && strcmp(name, "ssh") && strcmp(name, "ftp") && strcmp(name, "web")) return 2;
     struct sigaction action;
     memset(&action, 0, sizeof action);
     action.sa_handler = stop;
@@ -84,18 +97,16 @@ int main(int argc, char **argv) {
     if (ec_services_open(&config, &services)) {
         return 1;
     }
-    int result = 0;
-    if (strcmp(argv[argument_index], "ftp")) {
-        result = ec_start(&config, &services, "ssh");
-    }
-    if (!result && strcmp(argv[argument_index], "ssh")) {
-        result = ec_start(&config, &services, "ftp");
+    int result = ec_start(&config, &services, both ? "ssh" : name);
+    if (!result && both) result = ec_start(&config, &services, "ftp");
+    if (!result && services.web) {
+        print_web_start(&config, &services);
+        fflush(stdout);
     }
     while (!result && !stopping) {
         ec_poll(&services);
-        if ((!strcmp(argv[argument_index], "ssh") && !services.ssh) ||
-            (!strcmp(argv[argument_index], "ftp") && !services.ftp) ||
-            (!strcmp(argv[argument_index], "both") && (!services.ssh || !services.ftp))) {
+        if ((!strcmp(name, "ssh") && !services.ssh) || (!strcmp(name, "ftp") && !services.ftp) ||
+            (!strcmp(name, "web") && !services.web) || (both && (!services.ssh || !services.ftp))) {
             result = -1;
             break;
         }

@@ -283,7 +283,7 @@ static void supervise(char *const argv[], pid_t expected_parent) {
 }
 
 static int launch_daemon(ec_config *config, pid_t *slot, char *const argv[], const char *name,
-                         unsigned port) {
+                         unsigned port, const char *ssh_commands) {
     char log[EC_PATH], filename[64], password[EC_PATH];
     snprintf(filename, sizeof filename, "%s.log", name);
     if (ec_path(log, sizeof log, config->runtime, filename) ||
@@ -313,7 +313,10 @@ static int launch_daemon(ec_config *config, pid_t *slot, char *const argv[], con
         if (fd > 2) {
             close(fd);
         }
-        setenv("EASY_CONNECT_PASSWORD_FILE", password, 1);
+        if (setenv("EASY_CONNECT_PASSWORD_FILE", password, 1) ||
+            (ssh_commands && setenv("EASY_CONNECT_SCP_DIR", ssh_commands, 1))) {
+            _exit(126);
+        }
         supervise(argv, expected_parent);
     }
     close(fd);
@@ -339,8 +342,63 @@ static int launch_daemon(ec_config *config, pid_t *slot, char *const argv[], con
     return ec_error("%s did not open its port; inspect %s", name, log);
 }
 
+/* Keep the executable on the private runtime filesystem, including for
+ * installations on storage that cannot execute the staged subsystem directly. */
+static int stage_sftp_server(const char *daemon, const char *directory) {
+    char target[EC_PATH], temporary[EC_PATH];
+    if (ec_path(target, sizeof target, directory, "sftp-server") ||
+        ec_path(temporary, sizeof temporary, directory, "sftp-server.XXXXXX")) return -1;
+
+    int fd = mkstemp(temporary);
+    if (fd < 0) return ec_error("Cannot create SFTP executable: %s", strerror(errno));
+    pid_t pid = fork();
+    if (pid == 0) {
+        int errors = open("/dev/null", O_WRONLY);
+        if (errors < 0 || dup2(errors, STDERR_FILENO) < 0 ||
+            dup2(fd, STDOUT_FILENO) < 0) _exit(126);
+        if (errors > STDERR_FILENO) close(errors);
+        if (fd > STDERR_FILENO) close(fd);
+        execl(daemon, daemon, "--easy-connect-sftp-server", (char *)NULL);
+        _exit(127);
+    }
+
+    int status;
+    pid_t waited = -1;
+    if (pid > 0) {
+        do {
+            waited = waitpid(pid, &status, 0);
+        } while (waited < 0 && errno == EINTR);
+    }
+    int code = waited > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    struct stat info;
+    int result = -1;
+    if (!fstat(fd, &info)) {
+        if (code == 0 && info.st_size > 0 && info.st_size <= EC_PRIVATE_FILE_MAX_BYTES &&
+            !fchmod(fd, 0700) && !rename(temporary, target)) {
+            result = 0;
+        } else if (code == 1 && info.st_size == 0) {
+            /* Older Dropbear builds reject the export option. */
+            if (!unlink(target) || errno == ENOENT) result = 0;
+        }
+    }
+    close(fd);
+    unlink(temporary);
+    if (result) return ec_error("Cannot stage the SFTP executable from %s", daemon);
+    return 0;
+}
+
+static int prepare_ssh_commands(const ec_config *config, const char *daemon, char *directory, size_t size) {
+    char link[EC_PATH];
+    if (access(daemon, X_OK)) return ec_error("missing executable %s", daemon);
+    if (ec_path(directory, size, config->runtime, "ssh-bin") || ec_private_dir(directory) ||
+        ec_path(link, sizeof link, directory, "scp")) return -1;
+    if ((unlink(link) && errno != ENOENT) || symlink(daemon, link))
+        return ec_error("Cannot prepare SCP: %s", strerror(errno));
+    return stage_sftp_server(daemon, directory);
+}
+
 static int start_ssh(ec_config *config, ec_services *services) {
-    char daemon[EC_PATH], key[EC_PATH], keys[EC_PATH], address[96], pid_file[EC_PATH];
+    char daemon[EC_PATH], key[EC_PATH], keys[EC_PATH], address[96], pid_file[EC_PATH], ssh_commands[EC_PATH];
     if (services->ssh) {
         return ec_error("SSH already running");
     }
@@ -387,7 +445,8 @@ static int start_ssh(ec_config *config, ec_services *services) {
                     "-k", /* Disable SSH port forwarding. */
                     config->auth == EC_KEYS ? "-s" : NULL,
                     NULL};
-    return launch_daemon(config, &services->ssh, argv, "ssh", config->ssh_port);
+    if (prepare_ssh_commands(config, daemon, ssh_commands, sizeof ssh_commands)) return -1;
+    return launch_daemon(config, &services->ssh, argv, "ssh", config->ssh_port, ssh_commands);
 }
 
 /* Group configuration by purpose so each format argument stays near its key. */
@@ -497,7 +556,7 @@ static int start_ftp(ec_config *config, ec_services *services) {
         return ec_error("cannot save FTP config");
     }
     char *argv[] = {daemon, config_path, NULL};
-    return launch_daemon(config, &services->ftp, argv, "ftp", config->ftp_port);
+    return launch_daemon(config, &services->ftp, argv, "ftp", config->ftp_port, NULL);
 }
 
 int ec_start(ec_config *config, ec_services *services, const char *name) {
@@ -505,7 +564,12 @@ int ec_start(ec_config *config, ec_services *services, const char *name) {
         return start_ssh(config, services);
     }
     if (!strcmp(name, "ftp")) {
+        if (services->web && config->web_port >= config->pasv_min && config->web_port <= config->pasv_max)
+            return ec_error("FTP passive ports overlap the running WEB port.");
         return start_ftp(config, services);
+    }
+    if (!strcmp(name, "web")) {
+        return ec_web_start(config, services);
     }
     return ec_error("unknown service: %s", name);
 }
@@ -520,12 +584,18 @@ void ec_poll(ec_services *services) {
         fprintf(stderr, "FTP listener exited\n");
         services->ftp = 0;
     }
+    if (services->web && waitpid(services->web, &status, WNOHANG) == services->web) {
+        fprintf(stderr, "WEB listener exited\n");
+        services->web = 0;
+        memset(services->web_code, 0, sizeof services->web_code);
+    }
 }
 
 int ec_stop(ec_config *config, ec_services *services, const char *name) {
     (void)config;
     pid_t *slot = !strcmp(name, "ssh")   ? &services->ssh
                   : !strcmp(name, "ftp") ? &services->ftp
+                  : !strcmp(name, "web") ? &services->web
                                          : NULL;
     if (!slot) {
         return ec_error("unknown service: %s", name);
@@ -537,6 +607,7 @@ int ec_stop(ec_config *config, ec_services *services, const char *name) {
     pid_t already_reaped = waitpid(*slot, &status, WNOHANG);
     if (already_reaped == *slot || (already_reaped < 0 && errno == ECHILD)) {
         *slot = 0;
+        if (slot == &services->web) memset(services->web_code, 0, sizeof services->web_code);
         return 0;
     }
     /* Signal only this supervisor's process group; the other daemon continues. */
@@ -545,6 +616,7 @@ int ec_stop(ec_config *config, ec_services *services, const char *name) {
         pid_t reaped = waitpid(*slot, &status, WNOHANG);
         if (reaped == *slot || (reaped < 0 && errno == ECHILD)) {
             *slot = 0;
+            if (slot == &services->web) memset(services->web_code, 0, sizeof services->web_code);
             return 0;
         }
         pause_ms(SERVICE_POLL_INTERVAL_MS);
@@ -557,15 +629,19 @@ void ec_stop_all(ec_config *config, ec_services *services) {
      * InkView can have helper children too: never signal or reap them here. */
     ec_stop(config, services, "ssh");
     ec_stop(config, services, "ftp");
+    ec_stop(config, services, "web");
 }
 
 void ec_services_close(ec_config *config, ec_services *services) {
     ec_stop_all(config, services);
     /* Logs deliberately survive until reboot for diagnostics; secrets do not. */
     const char *secrets[] = {"authorized_keys", "password.hash", "ftp-password.hash",
-                             "host_ed25519", NULL};
+                             "host_ed25519", EC_WEB_PASSWORD_FILE, NULL};
     char path[EC_PATH];
     if (*config->runtime) {
+        if (!ec_path(path, sizeof path, config->runtime, "ssh-bin/scp")) unlink(path);
+        if (!ec_path(path, sizeof path, config->runtime, "ssh-bin/sftp-server")) unlink(path);
+        if (!ec_path(path, sizeof path, config->runtime, "ssh-bin")) rmdir(path);
         for (int i = 0; secrets[i]; ++i) {
             if (!ec_path(path, sizeof path, config->runtime, secrets[i])) {
                 unlink(path);

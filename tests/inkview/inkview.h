@@ -6,7 +6,7 @@ bool IsFlightModeEnabled(void);
 int SetFlightMode(bool);
 int WiFiPower(int);
 int NetConnectAsync(int (*)(int));
-typedef struct { int size; } ifont;
+typedef struct { int size, bold; } ifont;
 typedef struct { int x,y,w,h,flags; } irect;
 typedef struct { unsigned short width,height,depth,scanline; unsigned char data[]; } ibitmap;
 typedef struct icanvas_s icanvas;

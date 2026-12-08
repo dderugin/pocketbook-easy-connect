@@ -40,13 +40,45 @@ def prepare(name):
                 raise RuntimeError(f'Unsafe source archive entry: {member.name}')
         package.extractall(destination)
     source, = [p for p in destination.iterdir() if p.is_dir()]
-    shutil.copy2(ROOT / 'adapters/password.h', source / 'ec-password.h')
+    if name != 'openssh':
+        shutil.copy2(ROOT / 'adapters/password.h', source / 'ec-password.h')
     return source
+
+def build_sftp_server(configure, env, sdk):
+    source = prepare('openssh')
+    subprocess.run([str(source / 'configure'), *configure, '--without-openssl',
+                    '--without-zlib', '--without-pam', '--without-libedit'],
+                   cwd=source, env=env, check=True)
+    subprocess.run(['make', f'-j{os.cpu_count() or 2}', 'sftp-server'],
+                   cwd=source, env=env, check=True)
+    binary = source / 'sftp-server'
+    strip = sdk / 'usr/bin/arm-obreey-linux-gnueabi-strip' if sdk else 'strip'
+    subprocess.run([str(strip), str(binary)], check=True)
+    licenses = ROOT / 'work/stage/licenses/openssh'
+    licenses.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source / 'LICENCE', licenses / 'LICENCE')
+    return binary
+
+def embed_sftp_server(source, binary):
+    # Ship the subsystem in Dropbear so existing updaters accept the package.
+    data = binary.read_bytes()
+    with (source / 'src/ec-sftp-data.h').open('w') as header:
+        header.write('static const unsigned char ec_sftp_server[] = {\n')
+        for offset in range(0, len(data), 16):
+            values = ', '.join(f'0x{byte:02x}' for byte in data[offset:offset + 16])
+            header.write(f'    {values},\n')
+        header.write('};\n')
+    dbmulti = source / 'src/dbmulti.c'
+    checked_replace(dbmulti, '#include "dbutil.h"', '#include "dbutil.h"\n#include "ec-sftp-data.h"')
+    checked_replace(dbmulti, 'int main(int argc, char ** argv) {', """int main(int argc, char ** argv) {
+    if (argc == 2 && strcmp(argv[1], "--easy-connect-sftp-server") == 0) {
+        size_t size = sizeof ec_sftp_server;
+        return fwrite(ec_sftp_server, 1, size, stdout) == size && fflush(stdout) == 0 ? 0 : 2;
+    }""")
 
 def build(name, sdk, prefix):
     if name == 'vsftpd' and not sdk and os.uname().sysname not in ('Linux', 'Darwin'):
         raise RuntimeError('vsftpd development builds support Linux and macOS')
-    source = prepare(name)
     env = os.environ.copy()
     cppflags = env.get('CPPFLAGS', '')
     ldflags = env.get('LDFLAGS', '')
@@ -76,7 +108,12 @@ def build(name, sdk, prefix):
         cppflags += f' -I{prefix}/include'
         ldflags += f' -L{prefix}/lib'
     env.update(CFLAGS=cflags, CPPFLAGS=cppflags, LDFLAGS=ldflags)
+    if name == 'openssh':
+        build_sftp_server(configure, env, sdk)
+        return
+    source = prepare(name)
     if name == 'dropbear':
+        embed_sftp_server(source, build_sftp_server(configure, env, sdk))
         # OpenSSL's ARM assembly exports poly1305_init too. Namespace the bundled
         # LibTomCrypt declaration/definition/callers through its shared header.
         checked_replace(source / 'libtomcrypt/src/headers/tomcrypt_dropbear.h',
@@ -107,6 +144,31 @@ def build(name, sdk, prefix):
         checked_replace(source / 'src/svr-auth.c',
                         'if (!(DROPBEAR_SVR_MULTIUSER && uid == 0) && uid != ses.authstate.pw_uid)',
                         'if (uid != ses.authstate.pw_uid)')
+        # Keep scp in the SSH binary to preserve the runtime package layout.
+        # The controller exposes it through a private, per-session directory.
+        session = source / 'src/svr-chansession.c'
+        checked_replace(session, '\tchar *envcp = getenv("LANG");', '''\tchar *scp_dir = getenv("EASY_CONNECT_SCP_DIR");
+\tif (scp_dir && *scp_dir == '/' && !strchr(scp_dir, ':')) {
+\t\tscp_dir = m_strdup(scp_dir);
+\t} else {
+\t\tscp_dir = NULL;
+\t}
+\tchar *envcp = getenv("LANG");''')
+        checked_replace(session, '''\tif (getuid() == 0) {
+\t\taddnewvar("PATH", DEFAULT_ROOT_PATH);
+\t} else {
+\t\taddnewvar("PATH", DEFAULT_PATH);
+\t}''', '''\tconst char *default_path = getuid() == 0 ? DEFAULT_ROOT_PATH : DEFAULT_PATH;
+\tif (scp_dir) {
+\t\tsize_t length = strlen(scp_dir) + strlen(default_path) + 2;
+\t\tchar *path = m_malloc(length);
+\t\tsnprintf(path, length, "%s:%s", scp_dir, default_path);
+\t\taddnewvar("PATH", path);
+\t\tm_free(path);
+\t\tm_free(scp_dir);
+\t} else {
+\t\taddnewvar("PATH", default_path);
+\t}''')
         (source / 'localoptions.h').write_text('''#define DROPBEAR_SVR_PAM_AUTH 0
 #define DROPBEAR_SVR_X11FWD 0
 #define DROPBEAR_SVR_AGENTFWD 0
@@ -114,6 +176,7 @@ def build(name, sdk, prefix):
 #define DROPBEAR_SVR_REMOTESTREAMFWD 0
 #define MAX_UNAUTH_CLIENTS 3
 #define MAX_AUTH_TRIES 3
+#define SFTPSERVER_PATH "sftp-server"
 ''')
         if not sdk and os.uname().sysname == 'Darwin':
             with (source / 'localoptions.h').open('a') as options:
@@ -124,8 +187,10 @@ def build(name, sdk, prefix):
                         '--disable-wtmp', '--disable-wtmpx'], cwd=source, env=env, check=True)
         makefile = source / 'Makefile'
         makefile.write_text(re.sub(r'(?<!\S)-lcrypt(?=\s|$)', '', makefile.read_text()))
-        subprocess.run(['make', f'-j{os.cpu_count() or 2}', 'PROGRAMS=dropbear dropbearkey'], cwd=source, env=env, check=True)
-        binaries = ('dropbear', 'dropbearkey')
+        make = ['make', f'-j{os.cpu_count() or 2}']
+        subprocess.run([*make, 'PROGRAMS=dropbear scp', 'MULTI=1'], cwd=source, env=env, check=True)
+        subprocess.run([*make, 'PROGRAMS=dropbearkey', 'OBJ_DIR=obj-key'], cwd=source, env=env, check=True)
+        binaries = {'dropbear': 'dropbearmulti', 'dropbearkey': 'dropbearkey'}
         license_file = 'LICENSE'
     else:
         # Upstream links a PIE executable; ARM objects must use matching codegen.
@@ -193,12 +258,12 @@ def build(name, sdk, prefix):
         if not sdk and os.uname().sysname == 'Darwin':
             make.append('LDFLAGS=-Wl,-pie')
         subprocess.run(make, cwd=source, env=env, check=True)
-        binaries = ('vsftpd',)
+        binaries = {'vsftpd': 'vsftpd'}
         license_file = 'COPYING'
     output = ROOT / 'work/stage'
     (output / 'bin').mkdir(parents=True, exist_ok=True)
-    for binary in binaries:
-        shutil.copy2(source / binary, output / 'bin' / binary)
+    for binary, built in binaries.items():
+        shutil.copy2(source / built, output / 'bin' / binary)
     licenses = output / 'licenses' / name
     licenses.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source / license_file, licenses / license_file)
@@ -220,7 +285,7 @@ def main():
                 raise RuntimeError(f'Checksum mismatch: {path.name}')
             path.write_bytes(data)
             print(f'Verified {path.name}')
-        else:
+        elif name != 'openssh' or args.service == 'openssh':
             build(name, args.sdk, args.openssl_prefix)
 
 if __name__ == '__main__':

@@ -24,31 +24,55 @@ static int ec_unhex(const char *text,unsigned char *out,size_t count) {
     }
     return 1;
 }
-static int ec_password_matches(const char *password,size_t length) {
-    const char *path=getenv("EASY_CONNECT_PASSWORD_FILE");
-    char record[160],version[4],salt_hex[33],hash_hex[65],extra;
-    unsigned char salt[16],expected[32],derived[32];
+typedef struct {
+    int iterations;
+    unsigned char salt[16];
+    unsigned char hash[32];
+} ec_password_verifier;
+
+static inline int ec_password_load(const char *path, ec_password_verifier *verifier) {
+    char record[160], version[4], salt_hex[33], hash_hex[65], extra;
     struct stat st;
-    int iterations,fd,result=0;
-    ssize_t n;
-    if (!path || *path!='/' || !length || length>1024) return 0;
-    fd=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
-    if (fd<0) return 0;
-    if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_uid!=geteuid() ||
-        (st.st_mode&0077) || st.st_size<=0 || st.st_size>=(off_t)sizeof record) {
-        close(fd); return 0;
+    if (!path || *path != '/') return 0;
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return 0;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+        (st.st_mode & 0077) || st.st_size <= 0 || st.st_size >= (off_t)sizeof record) {
+        close(fd);
+        return 0;
     }
-    n=read(fd,record,sizeof record-1);
+    ssize_t size = read(fd, record, sizeof record - 1);
     close(fd);
-    if (n!=st.st_size || memchr(record,0,(size_t)n)) return 0;
-    record[n]=0;
-    if (sscanf(record,"%3[^$]$%d$%32[^$]$%64s %c",version,&iterations,salt_hex,hash_hex,&extra)!=4 ||
-        strcmp(version,"ec1") || iterations<210000 || iterations>1000000 ||
-        !ec_unhex(salt_hex,salt,sizeof salt) || !ec_unhex(hash_hex,expected,sizeof expected)) return 0;
-    if (PKCS5_PBKDF2_HMAC(password,(int)length,salt,sizeof salt,iterations,EVP_sha256(),sizeof derived,derived)==1)
-        result=CRYPTO_memcmp(expected,derived,sizeof expected)==0;
-    OPENSSL_cleanse(derived,sizeof derived);
-    OPENSSL_cleanse(record,sizeof record);
-    return result;
+    if (size != st.st_size || memchr(record, 0, (size_t)size)) return 0;
+    record[size] = 0;
+    int valid = sscanf(record, "%3[^$]$%d$%32[^$]$%64s %c",
+                       version, &verifier->iterations, salt_hex, hash_hex, &extra) == 4 &&
+                !strcmp(version, "ec1") &&
+                verifier->iterations >= 210000 && verifier->iterations <= 1000000 &&
+                ec_unhex(salt_hex, verifier->salt, sizeof verifier->salt) &&
+                ec_unhex(hash_hex, verifier->hash, sizeof verifier->hash);
+    OPENSSL_cleanse(record, sizeof record);
+    OPENSSL_cleanse(hash_hex, sizeof hash_hex);
+    return valid;
+}
+
+static inline int ec_password_verify(const ec_password_verifier *verifier,
+                                     const char *password, size_t length) {
+    if (!length || length > 1024) return 0;
+    unsigned char derived[32];
+    int valid = PKCS5_PBKDF2_HMAC(password, (int)length, verifier->salt, sizeof verifier->salt,
+                                  verifier->iterations, EVP_sha256(), sizeof derived, derived) == 1 &&
+                CRYPTO_memcmp(verifier->hash, derived, sizeof derived) == 0;
+    OPENSSL_cleanse(derived, sizeof derived);
+    return valid;
+}
+
+static inline int ec_password_matches(const char *password, size_t length) {
+    if (!length || length > 1024) return 0;
+    ec_password_verifier verifier;
+    int valid = ec_password_load(getenv("EASY_CONNECT_PASSWORD_FILE"), &verifier) &&
+                ec_password_verify(&verifier, password, length);
+    OPENSSL_cleanse(&verifier, sizeof verifier);
+    return valid;
 }
 #endif

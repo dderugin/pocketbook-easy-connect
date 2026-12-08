@@ -70,6 +70,7 @@ static void restart(int button) {
     /* Only this explicit confirmation ends active services and transfers. */
     if (ec_background_stop(&app->config, &app->services, "ssh") ||
         ec_background_stop(&app->config, &app->services, "ftp") ||
+        ec_background_stop(&app->config, &app->services, "web") ||
         ec_update_request(&app->config, GetDeviceModel(), GetSoftwareVersion())) {
         result(ICON_WARNING, ec_last_error());
         return;
@@ -84,9 +85,9 @@ static void offer_restart(void) {
     char text[512];
     snprintf(
         text, sizeof text,
-        "Version %s is verified and ready. Restart now to install it?\n\nRestarting stops SSH, FTP "
+        "Version %s is verified and ready. Restart now to install it?\n\nRestarting stops SSH, FTP, WEB "
         "and active connections. Settings, passwords and host keys are preserved. Choose Later to "
-        "keep services running; installation waits until a launch with both services stopped.",
+        "keep services running; installation waits until a launch with all services stopped.",
         update.release.version);
     Dialog(ICON_INFORMATION, "Easy Connect updates", text, "Restart now", "Later", restart);
 }
@@ -227,7 +228,7 @@ bool ui_update_on_start(ui_app *app) {
     ec_update_release release;
     if (ec_update_pending(&app->config, GetDeviceModel(), GetSoftwareVersion(), &release))
         return false;
-    if (!getenv("EC_UPDATE_SKIP") && !app->services.ssh && !app->services.ftp &&
+    if (!getenv("EC_UPDATE_SKIP") && !app->services.ssh && !app->services.ftp && !app->services.web &&
         !ec_update_request(&app->config, GetDeviceModel(), GetSoftwareVersion())) {
         app->restart_update = true;
         return true;

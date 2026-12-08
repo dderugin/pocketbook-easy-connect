@@ -14,3 +14,9 @@ ftp_user=current
 ftp_root=/mnt/ext1
 # Optional existing persistent directory; defaults to APP_ROOT/state.
 # state_dir=/mnt/ext1/system/config/easy-connect
+
+# Browser file management. Authentication modes are code, basic and none.
+# easy-connect:web_port=8080
+# easy-connect:web_root=/mnt/ext1
+# easy-connect:web_auth=code
+# easy-connect:web_user=reader

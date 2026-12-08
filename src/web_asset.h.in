@@ -1,0 +1,2 @@
+static const char @EC_ASSET_SYMBOL@[] =
+"@EC_ASSET_CONTENT@";

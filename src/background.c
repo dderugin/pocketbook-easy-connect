@@ -16,11 +16,13 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { BG_MAGIC = 0x45434731, BG_STATUS = 1, BG_START_SSH, BG_START_FTP, BG_STOP_SSH, BG_STOP_FTP };
+enum { BG_MAGIC = 0x45434734, BG_STATUS = 1, BG_START_SSH, BG_START_FTP, BG_STOP_SSH, BG_STOP_FTP,
+       BG_START_WEB, BG_STOP_WEB };
 typedef struct { uint32_t magic, operation; char root[EC_PATH]; } bg_request;
 typedef struct {
     uint32_t magic;
-    int32_t result, ssh, ftp, owner;
+    int32_t result, ssh, ftp, web, owner;
+    char web_code[EC_WEB_CODE_SIZE];
     ec_config config;
     char error[512];
 } bg_response;
@@ -31,11 +33,7 @@ static void background_stop(int signal_number) {
     background_stopping = 1;
 }
 
-int ec_detach_process_io(int log_fd) {
-    int input = open("/dev/null", O_RDONLY);
-    if (input < 0 || dup2(input, STDIN_FILENO) < 0 ||
-        dup2(log_fd, STDOUT_FILENO) < 0 || dup2(log_fd, STDERR_FILENO) < 0) return -1;
-    if (input > 2) close(input);
+int ec_close_extra_fds(int keep_first, int keep_second) {
     DIR *directory = opendir("/proc/self/fd");
     if (!directory) directory = opendir("/dev/fd");
     if (!directory) return -1;
@@ -43,11 +41,19 @@ int ec_detach_process_io(int log_fd) {
     while ((entry = readdir(directory))) {
         char *end;
         long fd = strtol(entry->d_name, &end, 10);
-        if (*entry->d_name && !*end && fd > 2 && fd != log_fd && fd != dirfd(directory))
+        if (*entry->d_name && !*end && fd > 2 && fd != keep_first && fd != keep_second && fd != dirfd(directory))
             close((int)fd);
     }
     closedir(directory);
     return 0;
+}
+
+int ec_detach_process_io(int log_fd) {
+    int input = open("/dev/null", O_RDONLY);
+    if (input < 0 || dup2(input, STDIN_FILENO) < 0 ||
+        dup2(log_fd, STDOUT_FILENO) < 0 || dup2(log_fd, STDERR_FILENO) < 0) return -1;
+    if (input > 2) close(input);
+    return ec_close_extra_fds(log_fd, -1);
 }
 
 static int control_path(char *path, size_t size, const char *name) {
@@ -187,14 +193,17 @@ static int call_controller(ec_config *config, ec_services *services, unsigned op
     int result = transfer(fd, &request, sizeof request, true) ||
                  transfer(fd, &response, sizeof response, false);
     close(fd);
-    if (result || response.magic != BG_MAGIC || response.error[sizeof response.error - 1])
-        return ec_error("background controller protocol failed");
+    if (result || response.magic != BG_MAGIC || response.error[sizeof response.error - 1] ||
+        response.web_code[sizeof response.web_code - 1])
+        return ec_error("Background controller did not respond. If you updated over USB, restart the reader.");
     if (response.config.root[sizeof response.config.root - 1] ||
         strcmp(response.config.root, request.root))
         return ec_error("%s", response.result ? response.error : "background controller installation mismatch");
     *config = response.config;
     services->ssh = response.ssh;
     services->ftp = response.ftp;
+    services->web = response.web;
+    memcpy(services->web_code, response.web_code, sizeof services->web_code);
     services->lock_fd = -1;
     services->controller = response.owner;
     if (response.result) return ec_error("%s", response.error);
@@ -207,11 +216,17 @@ int ec_background_poll(ec_config *config, ec_services *services) {
 
 int ec_background_start(ec_config *config, ec_services *services, const char *name,
                          const char *program) {
-    return call_controller(config, services, !strcmp(name, "ssh") ? BG_START_SSH : BG_START_FTP, program);
+    unsigned operation = !strcmp(name, "ssh") ? BG_START_SSH : !strcmp(name, "ftp") ? BG_START_FTP
+                                              : !strcmp(name, "web") ? BG_START_WEB : 0;
+    if (!operation) return ec_error("unknown service: %s", name);
+    return call_controller(config, services, operation, program);
 }
 
 int ec_background_stop(ec_config *config, ec_services *services, const char *name) {
-    return call_controller(config, services, !strcmp(name, "ssh") ? BG_STOP_SSH : BG_STOP_FTP, NULL);
+    unsigned operation = !strcmp(name, "ssh") ? BG_STOP_SSH : !strcmp(name, "ftp") ? BG_STOP_FTP
+                                              : !strcmp(name, "web") ? BG_STOP_WEB : 0;
+    if (!operation) return ec_error("unknown service: %s", name);
+    return call_controller(config, services, operation, NULL);
 }
 
 /* Saved changes for stopped services become visible after reopening. Preserve
@@ -220,7 +235,7 @@ static int reload_config(ec_config *config, const ec_services *services) {
     ec_config fresh;
     if (ec_config_load(&fresh, config->root)) return -1;
     snprintf(fresh.runtime, sizeof fresh.runtime, "%s", config->runtime);
-    if (services->ssh || services->ftp) {
+    if (services->ssh || services->ftp || services->web) {
         snprintf(fresh.bind_address, sizeof fresh.bind_address, "%s", config->bind_address);
         snprintf(fresh.state, sizeof fresh.state, "%s", config->state);
     }
@@ -230,6 +245,12 @@ static int reload_config(ec_config *config, const ec_services *services) {
         fresh.pasv_min = config->pasv_min; fresh.pasv_max = config->pasv_max;
         snprintf(fresh.ftp_root, sizeof fresh.ftp_root, "%s", config->ftp_root);
         snprintf(fresh.ftp_user, sizeof fresh.ftp_user, "%s", config->ftp_user);
+    }
+    if (services->web) {
+        fresh.web_port = config->web_port;
+        fresh.web_auth = config->web_auth;
+        strcpy(fresh.web_user, config->web_user);
+        strcpy(fresh.web_root, config->web_root);
     }
     if (ec_config_validate(&fresh)) return -1;
     *config = fresh;
@@ -263,7 +284,7 @@ int ec_background_serve(ec_config *config) {
     result = 0;
     while (!background_stopping) {
         ec_poll(&services);
-        if (!services.ssh && !services.ftp && (handled || time(NULL) > startup_deadline)) break;
+        if (!services.ssh && !services.ftp && !services.web && (handled || time(NULL) > startup_deadline)) break;
         fd_set reads;
         FD_ZERO(&reads); FD_SET(listener, &reads);
         struct timeval delay = {1, 0};
@@ -290,20 +311,26 @@ int ec_background_serve(ec_config *config) {
         else if (request.operation == BG_STATUS) {
             /* Invalid saved edits must not terminate existing connections. */
             (void)reload_config(config, &services);
-        } else if (request.operation == BG_START_SSH || request.operation == BG_START_FTP) {
+        } else if (request.operation == BG_START_SSH || request.operation == BG_START_FTP ||
+                   request.operation == BG_START_WEB) {
             response.result = reload_config(config, &services);
             if (!response.result)
-                response.result = ec_start(config, &services, request.operation == BG_START_SSH ? "ssh" : "ftp");
-        } else if (request.operation == BG_STOP_SSH || request.operation == BG_STOP_FTP)
-            response.result = ec_stop(config, &services, request.operation == BG_STOP_SSH ? "ssh" : "ftp");
+                response.result = ec_start(config, &services, request.operation == BG_START_SSH ? "ssh" :
+                                           request.operation == BG_START_FTP ? "ftp" : "web");
+        } else if (request.operation == BG_STOP_SSH || request.operation == BG_STOP_FTP ||
+                   request.operation == BG_STOP_WEB)
+            response.result = ec_stop(config, &services, request.operation == BG_STOP_SSH ? "ssh" :
+                                          request.operation == BG_STOP_FTP ? "ftp" : "web");
         else response.result = ec_error("unknown background controller operation");
         response.config = *config;
         response.ssh = (int32_t)services.ssh; response.ftp = (int32_t)services.ftp;
+        response.web = (int32_t)services.web;
+        memcpy(response.web_code, services.web_code, sizeof response.web_code);
         if (response.result) snprintf(response.error, sizeof response.error, "%s", ec_last_error());
         (void)transfer(client, &response, sizeof response, true);
         close(client);
         if (!strcmp(request.root, config->root) && request.operation >= BG_START_SSH &&
-            request.operation <= BG_STOP_FTP) handled = true;
+            request.operation <= BG_STOP_WEB) handled = true;
     }
     unlink(address.sun_path);
 done:

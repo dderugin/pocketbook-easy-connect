@@ -17,10 +17,14 @@ static int screen_height(int logical_height) {
            (UI_CANVAS_HEIGHT - UI_BODY_TOP);
 }
 
-static void draw_text_in_rect(ui_rect bounds, const char *value, ifont *font, int color) {
+static void draw_aligned(ui_rect bounds, const char *value, ifont *font, int color, int flags) {
     SetFont(font, color);
     DrawTextRect(screen_x(bounds.x), screen_y(bounds.y), screen_x(bounds.width),
-                 screen_height(bounds.height), value, ALIGN_LEFT);
+                 screen_height(bounds.height), value, flags);
+}
+
+static void draw_text_in_rect(ui_rect bounds, const char *value, ifont *font, int color) {
+    draw_aligned(bounds, value, font, color, ALIGN_LEFT);
 }
 
 static void draw_text(ui_text_id area, const char *value, ifont *font) {
@@ -82,140 +86,237 @@ static void draw_toolbar(const ui_app *app) {
     draw_native_icon(app, UI_VERSION, bar->version);
 }
 
-static void draw_button(const ui_app *app, ui_control_id control, const char *label, bool selected,
-                        bool enabled) {
-    if (control != UI_SSH_TAB && control != UI_FTP_TAB &&
-        control != UI_CONNECT_WIFI && control != UI_STOP && control != UI_EXIT && control != UI_SAVE_DIAGNOSTICS && control != UI_REFRESH_LIBRARY && control != UI_CHECK_UPDATES && control != UI_VERSION) {
-        enabled = enabled && app->network_available;
-    }
-    ui_rect bounds = ui_control_bounds(control);
-    if (selected) {
-        FillArea(screen_x(bounds.x), screen_y(bounds.y), screen_x(bounds.width),
-                 screen_height(bounds.height), enabled ? BLACK : LGRAY);
-    } else {
-        DrawRect(screen_x(bounds.x), screen_y(bounds.y), screen_x(bounds.width),
-                 screen_height(bounds.height), enabled ? BLACK : LGRAY);
-    }
-
-    ui_rect label_bounds = {bounds.x + UI_BUTTON_TEXT_INSET_X, bounds.y + UI_BUTTON_TEXT_INSET_Y,
-                            bounds.width - 2 * UI_BUTTON_TEXT_INSET_X,
-                            bounds.height - UI_BUTTON_TEXT_VERTICAL_TRIM};
-    int label_color = enabled ? BLACK : DGRAY;
-    if (selected) {
-        label_color = enabled ? WHITE : DGRAY;
-    }
-    draw_text_in_rect(label_bounds, label, app->fonts.body, label_color);
+static void draw_box(ui_rect bounds, bool filled, int color) {
+    if (filled)
+        FillArea(screen_x(bounds.x), screen_y(bounds.y), screen_x(bounds.width), screen_height(bounds.height), color);
+    else
+        DrawRect(screen_x(bounds.x), screen_y(bounds.y), screen_x(bounds.width), screen_height(bounds.height), color);
 }
 
-static void draw_header(const ui_app *app) {
-    char line[EC_PATH + UI_FINGERPRINT_CAPACITY];
-    bool running = ui_is_running(app, app->active_tab);
+static void draw_button(ui_control_id id, const char *label, ifont *font, bool selected, bool editable) {
+    ui_rect bounds = ui_control_bounds(id);
+    draw_box(bounds, selected, selected || editable ? BLACK : LGRAY);
+    bounds.x += 8;
+    bounds.width -= 16;
+    draw_aligned(bounds, label, font, selected ? WHITE : editable ? BLACK : DGRAY, ALIGN_CENTER | VALIGN_MIDDLE);
+}
 
+static void draw_setting(const ui_app *app, ui_control_id id, const char *label, const char *value, bool editable) {
+    ui_rect bounds = ui_control_bounds(id);
+    draw_box(bounds, false, editable ? BLACK : LGRAY);
+    const int color = editable ? BLACK : DGRAY;
+    const int edit_width = editable && bounds.width >= 300 ? 74 : 0;
+    const ui_rect label_bounds = {bounds.x + 17, bounds.y + 8, bounds.width - 34 - edit_width, 23};
+    const ui_rect value_bounds = {bounds.x + 17, bounds.y + 33, bounds.width - 34 - edit_width, bounds.height - 39};
+    draw_text_in_rect(label_bounds, label, app->fonts.small, color);
+    draw_text_in_rect(value_bounds, value, app->fonts.body, color);
+    if (edit_width) {
+        const ui_rect edit_bounds = {bounds.x + bounds.width - 90, bounds.y, 74, bounds.height};
+        draw_aligned(edit_bounds, "Edit", app->fonts.body, BLACK, ALIGN_CENTER | VALIGN_MIDDLE);
+    }
+}
+
+static void draw_navigation(const ui_app *app) {
     draw_toolbar(app);
-    snprintf(line, sizeof line, "Device address: %s", app->device_address);
-    draw_text(UI_TEXT_ADDRESS, line, app->fonts.small);
-    draw_button(app, UI_SSH_TAB, "SSH", app->active_tab == UI_TAB_SSH, true);
-    draw_button(app, UI_FTP_TAB, "FTP", app->active_tab == UI_TAB_FTP, true);
-    draw_text(UI_TEXT_SERVICE_TITLE, app->active_tab == UI_TAB_SSH ? "SSH daemon" : "FTP daemon",
-              app->fonts.title);
-    draw_text(UI_TEXT_STATUS, running ? "RUNNING" : "STOPPED", app->fonts.body);
-
-    if (!app->network_available) {
-        snprintf(line, sizeof line, "Waiting for Wi-Fi and an IP address.");
-    } else if (app->active_tab == UI_TAB_SSH) {
-        snprintf(line, sizeof line, "ssh -T -p %u %s@%s '/bin/sh -i'", app->config.ssh_port, app->ssh_user,
-                 app->device_address);
-    } else {
-        const char *user =
-            app->config.ftp_auth == EC_FTP_ANONYMOUS ? "anonymous" : app->config.ftp_user;
-        snprintf(line, sizeof line, "ftp://%s@%s:%u/", user, app->device_address,
-                 app->config.ftp_port);
-    }
-    draw_text(UI_TEXT_CONNECTION, line, app->fonts.body);
-    draw_button(app, UI_START, "Start", false, !running);
-    draw_button(app, UI_STOP, "Stop", false, running);
-    draw_text(UI_TEXT_ACCESS_TYPE, "Access type", app->fonts.body);
+    draw_text(UI_TEXT_NETWORK, app->network_available ? "Wi-Fi connected" : "Wi-Fi disconnected", app->fonts.small);
+    draw_button(UI_SSH_TAB, "SSH", app->fonts.body, app->active_tab == UI_TAB_SSH, true);
+    draw_button(UI_FTP_TAB, "FTP", app->fonts.body, app->active_tab == UI_TAB_FTP, true);
+    draw_button(UI_WEB_TAB, "WEB", app->fonts.body, app->active_tab == UI_TAB_WEB, true);
 }
 
-static void draw_password_status(const ui_app *app, ui_tab tab) {
-    bool configured = ec_has_password(&app->config, ui_service_name(tab));
-    ui_text_id area = tab == UI_TAB_SSH ? UI_TEXT_SSH_PASSWORD_STATUS : UI_TEXT_FTP_PASSWORD_STATUS;
-    ui_control_id button = tab == UI_TAB_SSH ? UI_SSH_SET_PASSWORD : UI_FTP_SET_PASSWORD;
-    draw_text(area, configured ? "Password: configured" : "Password: not set", app->fonts.body);
-    draw_button(app, button, "Set password", false, !ui_is_running(app, tab));
+static const char *password_status(const ui_app *app) {
+    return ec_has_password(&app->config, ui_service_name(app->active_tab)) ? "Password: configured" : "Password: not set";
 }
 
-static void draw_ssh_settings(const ui_app *app) {
+static void draw_home(const ui_app *app) {
     const ec_config *config = &app->config;
-    bool editable = !ui_is_running(app, UI_TAB_SSH);
-    char line[EC_PATH + UI_FINGERPRINT_CAPACITY];
+    ui_tab tab = app->active_tab;
+    bool running = ui_is_running(app, tab);
+    const char *title = tab == UI_TAB_SSH ? "SSH remote access" :
+                        tab == UI_TAB_FTP ? "FTP file transfer" : "Browser file access";
+    draw_text(UI_TEXT_SERVICE_TITLE, title, app->fonts.title);
+    ui_rect status = ui_text_bounds(UI_TEXT_SERVICE_STATUS);
+    draw_box(status, running, BLACK);
+    draw_aligned(status, running ? "RUNNING" : "STOPPED", app->fonts.small,
+                 running ? WHITE : BLACK, ALIGN_CENTER | VALIGN_MIDDLE);
 
-    draw_button(app, UI_SSH_KEYS, "Public key", config->auth == EC_KEYS, editable);
-    draw_button(app, UI_SSH_PASSWORD, "Password", config->auth == EC_PASSWORD, editable);
-    draw_button(app, UI_SSH_BOTH, "Key or password", config->auth == EC_BOTH, editable);
-    snprintf(line, sizeof line, "SSH port: %u    Edit", config->ssh_port);
-    draw_button(app, UI_SSH_PORT, line, false, editable);
-
-    if (ui_control_visible(UI_SSH_SET_PASSWORD, UI_TAB_SSH, config)) {
-        draw_password_status(app, UI_TAB_SSH);
-    } else {
-        draw_text(UI_TEXT_SSH_KEY_HINT, "Connect with your private SSH key.", app->fonts.body);
+    draw_box(ui_text_bounds(UI_TEXT_CONNECTION_CARD), false, BLACK);
+    const char *host = strcmp(config->bind_address, "0.0.0.0") ? config->bind_address : app->device_address;
+    const char *ftp_user = config->ftp_auth == EC_FTP_ANONYMOUS ? "anonymous" : config->ftp_user;
+    const char *address = "Waiting for Wi-Fi";
+    char connection[192];
+    if (app->network_available) {
+        if (tab == UI_TAB_SSH)
+            snprintf(connection, sizeof connection, "ssh -T -p %u %s@%s '/bin/sh -i'", config->ssh_port, app->ssh_user, host);
+        else if (tab == UI_TAB_FTP)
+            snprintf(connection, sizeof connection, "ftp://%s@%s:%u/", ftp_user, host, config->ftp_port);
+        else
+            snprintf(connection, sizeof connection, "http://%s:%u/", host, config->web_port);
+        address = connection;
     }
+    const char *address_label = tab == UI_TAB_SSH ? "Connection command" :
+                                tab == UI_TAB_FTP ? "FTP address" : "Browser address";
+    draw_text(UI_TEXT_ADDRESS_LABEL, address_label, app->fonts.body);
+    draw_text(UI_TEXT_CONNECTION, address, strlen(address) > 40 ? app->fonts.body : app->fonts.title);
+    ui_rect address_bounds = ui_text_bounds(UI_TEXT_CONNECTION);
+    int line_y = screen_y(address_bounds.y + address_bounds.height + 8);
+    DrawLine(screen_x(address_bounds.x), line_y, screen_x(address_bounds.x + address_bounds.width), line_y, BLACK);
+
+    char sign_in[96], details[96];
+    const char *hint;
+    if (tab == UI_TAB_SSH) {
+        const char *auth = config->auth == EC_KEYS ? "Public key" :
+                           config->auth == EC_PASSWORD ? "Password" : "Key or password";
+        snprintf(sign_in, sizeof sign_in, "%s", auth);
+        if (config->auth == EC_PASSWORD) {
+            hint = password_status(app);
+        } else {
+            snprintf(details, sizeof details, "Public keys: %u entries", ec_key_count(config));
+            hint = details;
+        }
+    } else if (tab == UI_TAB_FTP) {
+        snprintf(sign_in, sizeof sign_in, "Username: %s", ftp_user);
+        if (config->ftp_auth == EC_FTP_ANONYMOUS) {
+            hint = "Login as anonymous. Anyone on this Wi-Fi can access files.";
+        } else {
+            snprintf(details, sizeof details, "%s. FTP transfers are unencrypted.", password_status(app));
+            hint = details;
+        }
+    } else if (config->web_auth == EC_WEB_BASIC) {
+        snprintf(sign_in, sizeof sign_in, "Username: %s", config->web_user);
+        hint = running ? "Open this address and sign in with your WEB password." :
+               ec_has_password(config, "web") ? "Start WEB, then sign in with your WEB password." :
+               "Set a password in Settings or tap Start WEB.";
+    } else if (config->web_auth == EC_WEB_NONE) {
+        snprintf(sign_in, sizeof sign_in, "No authentication");
+        hint = "Anyone on this Wi-Fi can change shared files.";
+    } else if (running) {
+        snprintf(sign_in, sizeof sign_in, "Access code: %s", app->services.web_code);
+        hint = "Open this address on the same Wi-Fi and enter the code.";
+    } else {
+        snprintf(sign_in, sizeof sign_in, "Access code appears after Start");
+        hint = "Use a phone or laptop connected to the same Wi-Fi.";
+    }
+    draw_text(UI_TEXT_SIGN_IN, sign_in, strlen(sign_in) > 40 ? app->fonts.body : app->fonts.title);
+    draw_text(UI_TEXT_CONNECTION_HINT, hint, app->fonts.body);
+
+    char action[24];
+    if (running || app->network_available)
+        snprintf(action, sizeof action, "%s %s", running ? "Stop" : "Start", ui_tab_label(tab));
+    else
+        snprintf(action, sizeof action, "Connect Wi-Fi");
+    draw_button(UI_SERVICE_TOGGLE, action, app->fonts.title, true, true);
+    draw_button(UI_SERVICE_SETTINGS, "Settings", app->fonts.body, false, true);
+
+    const char *summary_label = tab == UI_TAB_SSH ? "Device fingerprint" :
+                                tab == UI_TAB_FTP ? "Starting folder" : "Shared folder";
+    const char *summary = tab == UI_TAB_SSH ? app->fingerprint :
+                          tab == UI_TAB_FTP ? config->ftp_root : config->web_root;
+    draw_text(UI_TEXT_SUMMARY_LABEL, summary_label, app->fonts.body);
+    draw_text(UI_TEXT_SUMMARY, summary, strlen(summary) > 40 ? app->fonts.body : app->fonts.title);
+    if (tab == UI_TAB_SSH) {
+        char transfers[320];
+        if (app->network_available)
+            snprintf(transfers, sizeof transfers, "SFTP and SCP\nsftp -P %u %s@%s\n"
+                     "scp -P %u FILE %s@%s:/mnt/ext1/",
+                     config->ssh_port, app->ssh_user, host,
+                     config->ssh_port, app->ssh_user, host);
+        else
+            snprintf(transfers, sizeof transfers, "SFTP and SCP use your SSH sign-in method.");
+        draw_text(UI_TEXT_SSH_SCP, transfers, app->fonts.small);
+    }
+}
+
+static void draw_port(const ui_app *app, ui_control_id control, const char *label, unsigned port, bool editable) {
+    char value[16];
+    snprintf(value, sizeof value, "%u", port);
+    draw_setting(app, control, label, value, editable);
+}
+
+static void draw_password_setting(const ui_app *app, ui_control_id control, bool editable) {
+    bool configured = ec_has_password(&app->config, ui_service_name(app->active_tab));
+    draw_button(control, configured ? "Change password" : "Set password", app->fonts.body, false, editable);
+    draw_text(UI_TEXT_PASSWORD_STATUS, configured ? "Password: configured" : "Password: not set", app->fonts.small);
+}
+
+static void draw_ssh_settings(const ui_app *app, bool editable) {
+    const ec_config *config = &app->config;
+    draw_port(app, UI_SSH_PORT, "Port", config->ssh_port, editable);
+    draw_button(UI_SSH_KEYS, "Public key", app->fonts.body, config->auth == EC_KEYS, editable);
+    draw_button(UI_SSH_PASSWORD, "Password", app->fonts.body, config->auth == EC_PASSWORD, editable);
+    draw_button(UI_SSH_BOTH, "Key or password", app->fonts.body, config->auth == EC_BOTH, editable);
     if (config->auth != EC_PASSWORD) {
-        snprintf(line, sizeof line, "Public keys: %u entries", ec_key_count(config));
-        draw_text(UI_TEXT_SSH_KEY_COUNT, line, app->fonts.body);
-        snprintf(line, sizeof line, "Copy .pub keys to:\n%s/authorized_keys", config->state);
-        draw_text(UI_TEXT_SSH_KEY_PATH, line, app->fonts.small);
+        char status[64], path[EC_PATH + 32];
+        snprintf(status, sizeof status, "Public keys: %u entries", ec_key_count(config));
+        snprintf(path, sizeof path, "Copy .pub keys to:\n%s/authorized_keys", config->state);
+        draw_text(UI_TEXT_AUTH_HINT, status, app->fonts.body);
+        draw_text(UI_TEXT_SSH_KEY_PATH, path, app->fonts.small);
     } else {
-        draw_text(UI_TEXT_SSH_PASSWORD_HINT,
-                  "Use the device account shown above and your Easy Connect SSH password.",
-                  app->fonts.body);
+        draw_text(UI_TEXT_AUTH_HINT, "Use your Easy Connect SSH password.", app->fonts.body);
     }
-    snprintf(line, sizeof line, "Device fingerprint\n%s", app->fingerprint);
-    draw_text(UI_TEXT_FINGERPRINT, line, app->fonts.small);
+    if (config->auth != EC_KEYS) draw_password_setting(app, UI_SSH_SET_PASSWORD, editable);
 }
 
-static void draw_ftp_settings(const ui_app *app) {
+static void draw_ftp_settings(const ui_app *app, bool editable) {
     const ec_config *config = &app->config;
-    bool editable = !ui_is_running(app, UI_TAB_FTP);
-    char line[EC_PATH + UI_FINGERPRINT_CAPACITY];
+    draw_setting(app, UI_FTP_ROOT, "Starting folder", config->ftp_root, editable);
+    draw_port(app, UI_FTP_PORT, "Port", config->ftp_port, editable);
+    draw_port(app, UI_FTP_PASSIVE_MIN, "First passive port", config->pasv_min, editable);
+    draw_port(app, UI_FTP_PASSIVE_MAX, "Last passive port", config->pasv_max, editable);
+    draw_button(UI_FTP_PASSWORD, "Password", app->fonts.body, config->ftp_auth == EC_FTP_PASSWORD, editable);
+    draw_button(UI_FTP_ANONYMOUS, "No password", app->fonts.body, config->ftp_auth == EC_FTP_ANONYMOUS, editable);
+    const char *hint = app->ftp_rootless ? "FTP is unencrypted. Account permissions also apply outside the starting folder." :
+                       "FTP transfers are unencrypted.";
+    draw_text(UI_TEXT_AUTH_HINT, hint, app->fonts.body);
+    if (config->ftp_auth == EC_FTP_PASSWORD) draw_password_setting(app, UI_FTP_SET_PASSWORD, editable);
+}
 
-    draw_button(app, UI_FTP_PASSWORD, "Password", config->ftp_auth == EC_FTP_PASSWORD, editable);
-    draw_button(app, UI_FTP_ANONYMOUS, "No password", config->ftp_auth == EC_FTP_ANONYMOUS,
-                editable);
-    snprintf(line, sizeof line, "Port: %u", config->ftp_port);
-    draw_button(app, UI_FTP_PORT, line, false, editable);
-    snprintf(line, sizeof line, "Passive: %u", config->pasv_min);
-    draw_button(app, UI_FTP_PASSIVE_MIN, line, false, editable);
-    snprintf(line, sizeof line, "to %u", config->pasv_max);
-    draw_button(app, UI_FTP_PASSIVE_MAX, line, false, editable);
-    snprintf(line, sizeof line, "Starting folder: %s", config->ftp_root);
-    draw_button(app, UI_FTP_ROOT, line, false, editable);
+static void draw_web_settings(const ui_app *app, bool editable) {
+    const ec_config *config = &app->config;
+    draw_setting(app, UI_WEB_ROOT, "Shared folder", config->web_root, editable);
+    draw_port(app, UI_WEB_PORT, "Port", config->web_port, editable);
+    draw_button(UI_WEB_CODE, "Access code", app->fonts.body, config->web_auth == EC_WEB_CODE, editable);
+    draw_button(UI_WEB_BASIC, "Basic Auth", app->fonts.body, config->web_auth == EC_WEB_BASIC, editable);
+    draw_button(UI_WEB_NO_AUTH, "No authentication", app->fonts.body, config->web_auth == EC_WEB_NONE, editable);
+    const char *hint = config->web_auth == EC_WEB_NONE ? "Anyone on this Wi-Fi can change shared files." :
+                       config->web_auth == EC_WEB_BASIC ? "Your browser asks for the username and password below." :
+                       "Easy Connect creates a new code each time WEB starts.";
+    draw_text(UI_TEXT_AUTH_HINT, hint, app->fonts.body);
+    if (config->web_auth == EC_WEB_BASIC) {
+        char username[EC_WEB_USER_SIZE + 12];
+        snprintf(username, sizeof username, "Username: %s", config->web_user);
+        draw_button(UI_WEB_USER, username, app->fonts.body, false, editable);
+        draw_password_setting(app, UI_WEB_SET_PASSWORD, editable);
+    }
+}
 
-    if (ui_control_visible(UI_FTP_SET_PASSWORD, UI_TAB_FTP, config)) {
-        draw_password_status(app, UI_TAB_FTP);
-        draw_text(UI_TEXT_FTP_PASSWORD_HINT,
-                  "Login uses the account shown above. FTP transfers are unencrypted.",
-                  app->fonts.small);
-    } else {
-        draw_text(UI_TEXT_FTP_ANONYMOUS_HINT,
-                  "Login as anonymous; no password needed. Anyone on your network can access these "
-                  "files.",
-                  app->fonts.body);
-    }
-    if (app->ftp_rootless) {
-        draw_text(UI_TEXT_FTP_PERMISSIONS,
-                  "Access follows this user's file permissions; no folder jail.", app->fonts.small);
-    }
+static void draw_settings(const ui_app *app) {
+    ui_tab tab = app->active_tab;
+    bool editable = !ui_is_running(app, tab);
+    char title[32];
+    snprintf(title, sizeof title, "%s settings", ui_tab_label(tab));
+    draw_text(UI_TEXT_SETTINGS_TITLE, title, app->fonts.title);
+    draw_button(UI_SERVICE_DONE, "Done", app->fonts.body, false, true);
+    draw_text(UI_TEXT_SHARING, tab == UI_TAB_SSH ? "Connection" : "Sharing", app->fonts.body);
+    draw_text(UI_TEXT_AUTH_LABEL, "Sign-in method", app->fonts.body);
+
+    if (tab == UI_TAB_SSH) draw_ssh_settings(app, editable);
+    else if (tab == UI_TAB_FTP) draw_ftp_settings(app, editable);
+    else draw_web_settings(app, editable);
 }
 
 static void draw_footer(const ui_app *app) {
     const char *notice = app->notices[app->active_tab];
-    if (!app->network_available && !*notice) {
-        notice = "Tap Connect Wi-Fi. Waiting for an IP address...";
+    char message[64];
+    if (!*notice && ui_is_running(app, app->active_tab)) {
+        const char *service = ui_tab_label(app->active_tab);
+        if (app->showing_settings)
+            snprintf(message, sizeof message, "Stop %s to edit these settings.", service);
+        else
+            snprintf(message, sizeof message, "%s stays on when you close Easy Connect.", service);
+        notice = message;
     }
-    draw_text(UI_TEXT_NOTICE, *notice ? notice : "Services keep running in the background. Use Stop to end connections.",
-              app->fonts.small);
+    if (*notice) draw_text(UI_TEXT_NOTICE, notice, app->fonts.small);
 }
 
 void ui_draw(const ui_app *app) {
@@ -231,12 +332,9 @@ void ui_draw(const ui_app *app) {
     SetCanvas(NULL);
     SetClip(0, 0, viewport_width, viewport_height);
     ClearScreen();
-    draw_header(app);
-    if (app->active_tab == UI_TAB_SSH) {
-        draw_ssh_settings(app);
-    } else {
-        draw_ftp_settings(app);
-    }
+    draw_navigation(app);
+    if (app->showing_settings) draw_settings(app);
+    else draw_home(app);
     draw_footer(app);
     FullUpdate();
 }

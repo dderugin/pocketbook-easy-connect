@@ -11,6 +11,8 @@
 #include <unistd.h>
 
 static char last_error[512];
+/* Older binaries ignore these extension lines after an update is rolled back. */
+static const char web_extension[] = "# easy-connect:";
 
 /* Each key has a named bit so duplicate detection does not depend on literals. */
 enum config_setting {
@@ -23,7 +25,11 @@ enum config_setting {
     SETTING_FTP_ROOT = 1u << 6,
     SETTING_STATE_DIR = 1u << 7,
     SETTING_FTP_USER = 1u << 8,
-    SETTING_FTP_AUTH = 1u << 9
+    SETTING_FTP_AUTH = 1u << 9,
+    SETTING_WEB_PORT = 1u << 10,
+    SETTING_WEB_ROOT = 1u << 11,
+    SETTING_WEB_AUTH = 1u << 12,
+    SETTING_WEB_USER = 1u << 13
 };
 
 const char *ec_last_error(void) {
@@ -155,6 +161,9 @@ int ec_config_load(ec_config *config, const char *root) {
     strcpy(config->ftp_user, current_user->pw_name);
     config->ssh_port = 2222;
     config->ftp_port = 2121;
+    config->web_port = EC_WEB_PORT;
+    strcpy(config->web_user, EC_WEB_DEFAULT_USER);
+    strcpy(config->web_root, EC_WEB_ROOT);
     config->pasv_min = 50000;
     config->pasv_max = 50009;
     config->auth = EC_KEYS;
@@ -182,7 +191,11 @@ int ec_config_load(ec_config *config, const char *root) {
             break;
         }
         char *key = trim_whitespace(line);
-        if (!*key || *key == '#') {
+        if (!strncmp(key, web_extension, sizeof web_extension - 1)) {
+            key += sizeof web_extension - 1;
+            if (strncmp(key, "web_port=", 9) && strncmp(key, "web_root=", 9) &&
+                strncmp(key, "web_auth=", 9) && strncmp(key, "web_user=", 9)) continue;
+        } else if (!*key || *key == '#') {
             continue;
         }
         char *value = strchr(key, '=');
@@ -200,6 +213,9 @@ int ec_config_load(ec_config *config, const char *root) {
         } else if (!strcmp(key, "ftp_port")) {
             flag = SETTING_FTP_PORT;
             result = parse_port(value, &config->ftp_port);
+        } else if (!strcmp(key, "web_port")) {
+            flag = SETTING_WEB_PORT;
+            result = parse_port(value, &config->web_port);
         } else if (!strcmp(key, "pasv_min")) {
             flag = SETTING_PASSIVE_MIN;
             result = parse_port(value, &config->pasv_min);
@@ -242,6 +258,22 @@ int ec_config_load(ec_config *config, const char *root) {
             } else {
                 strcpy(flag == SETTING_FTP_ROOT ? config->ftp_root : config->state, value);
             }
+        } else if (!strcmp(key, "web_auth")) {
+            flag = SETTING_WEB_AUTH;
+            if (!strcmp(value, "none")) config->web_auth = EC_WEB_NONE;
+            else if (!strcmp(value, "code")) config->web_auth = EC_WEB_CODE;
+            else if (!strcmp(value, "basic")) config->web_auth = EC_WEB_BASIC;
+            else result = -1;
+        } else if (!strcmp(key, "web_user")) {
+            flag = SETTING_WEB_USER;
+            if (strlen(value) >= sizeof config->web_user) result = -1;
+            else strcpy(config->web_user, value);
+        } else if (!strcmp(key, "web_root")) {
+            flag = SETTING_WEB_ROOT;
+            if (*value != '/' || strlen(value) >= EC_PATH || strchr(value, '\r'))
+                result = -1;
+            else
+                strcpy(config->web_root, value);
         } else if (!strcmp(key, "ftp_user")) {
             flag = SETTING_FTP_USER;
             if (!*value || strlen(value) >= sizeof config->ftp_user) {
@@ -278,7 +310,7 @@ int ec_config_load(ec_config *config, const char *root) {
 
 int ec_config_validate(const ec_config *config) {
     const unsigned ports[] = {config->ssh_port, config->ftp_port, config->pasv_min,
-                              config->pasv_max};
+                              config->pasv_max, config->web_port};
     for (unsigned i = 0; i < sizeof ports / sizeof ports[0]; ++i) {
         if (ports[i] < EC_PORT_MIN || ports[i] > EC_PORT_MAX) {
             return ec_error("ports must be between 1024 and 65535");
@@ -289,16 +321,21 @@ int ec_config_validate(const ec_config *config) {
         return ec_error("invalid bind address");
     }
     if (config->auth < EC_KEYS || config->auth > EC_BOTH || config->ftp_auth < EC_FTP_PASSWORD ||
-        config->ftp_auth > EC_FTP_ANONYMOUS) {
+        config->ftp_auth > EC_FTP_ANONYMOUS || config->web_auth < EC_WEB_CODE ||
+        config->web_auth > EC_WEB_BASIC) {
         return ec_error("invalid access type");
     }
-    if (*config->state != '/' || *config->ftp_root != '/' || strpbrk(config->state, "\r\n") ||
+    if (*config->state != '/' || *config->ftp_root != '/' || *config->web_root != '/' ||
+        strpbrk(config->web_root, "\r\n") || strpbrk(config->state, "\r\n") ||
         strpbrk(config->ftp_root, "\r\n")) {
         return ec_error("directories must be absolute paths without newlines");
     }
     if (!*config->ftp_user || strpbrk(config->ftp_user, "\r\n=")) {
         return ec_error("invalid FTP account");
     }
+    const char user_chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
+    if (!*config->web_user || config->web_user[strspn(config->web_user, user_chars)])
+        return ec_error("Use letters, numbers, dots, underscores or hyphens for the WEB username.");
     if (config->ssh_port == config->ftp_port || config->pasv_min > config->pasv_max ||
         (config->ssh_port >= config->pasv_min && config->ssh_port <= config->pasv_max) ||
         (config->ftp_port >= config->pasv_min && config->ftp_port <= config->pasv_max)) {
@@ -334,6 +371,16 @@ int ec_config_save(const ec_config *config) {
                          config->ftp_auth == EC_FTP_PASSWORD ? "password" : "anonymous",
                          config->bind_address, config->ssh_port, config->ftp_port, config->pasv_min,
                          config->pasv_max, config->ftp_user, config->ftp_root, config->state) < 0;
+    if (config->web_port != EC_WEB_PORT && fprintf(out, "%sweb_port=%u\n", web_extension, config->web_port) < 0)
+        failed = 1;
+    if (strcmp(config->web_root, EC_WEB_ROOT) && fprintf(out, "%sweb_root=%s\n", web_extension, config->web_root) < 0)
+        failed = 1;
+    if (config->web_auth != EC_WEB_CODE &&
+        fprintf(out, "%sweb_auth=%s\n", web_extension, config->web_auth == EC_WEB_BASIC ? "basic" : "none") < 0)
+        failed = 1;
+    if (strcmp(config->web_user, EC_WEB_DEFAULT_USER) &&
+        fprintf(out, "%sweb_user=%s\n", web_extension, config->web_user) < 0)
+        failed = 1;
     if (fflush(out) || fsync(fd)) {
         failed = 1;
     }

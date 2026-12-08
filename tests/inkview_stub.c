@@ -242,10 +242,10 @@ void DrawApplicationCaption(const char *caption, const irect *rect) {
 
 ifont *OpenFont(const char *name, int size, int bold) {
     (void)name;
-    (void)bold;
     ifont *f = malloc(sizeof *f);
     if (f) {
         f->size = size;
+        f->bold = bold;
     }
     return f;
 }
@@ -287,40 +287,45 @@ void ClearScreen(void) {
     plain[0] = 0;
 }
 
+static size_t text_line_length(const char *text, int chars) {
+    size_t length = strcspn(text, "\n");
+    if (length <= (size_t)chars) return length;
+    size_t split = (size_t)chars;
+    while (split && text[split] != ' ' && text[split] != '/') --split;
+    return split ? split : (size_t)chars;
+}
+
+static const char *next_text_line(const char *text, size_t length) {
+    text += length;
+    return (*text == '\n' || *text == ' ') ? text + 1 : text;
+}
+
 char *DrawTextRect(int x, int y, int w, int h, const char *value, int flags) {
-    (void)flags;
     int n = snprintf(plain + plain_used, sizeof plain - plain_used, "%s\n", value);
     if (n > 0 && (size_t)n < sizeof plain - plain_used) {
         plain_used += (size_t)n;
     }
-    int chars = (int)(w / (font->size * 0.54)), row = 0;
-    if (chars < 1) {
-        chars = 1;
-    }
+    int chars = (int)(w / (font->size * 0.54));
+    if (chars < 1) chars = 1;
+
+    const int line_height = font->size * 5 / 4;
+    int rows = 0;
+    for (const char *p = value; *p && rows * line_height + font->size <= h; ++rows)
+        p = next_text_line(p, text_line_length(p, chars));
+    if ((flags & VALIGN_MIDDLE) && rows)
+        y += (h - (rows - 1) * line_height - font->size) / 2;
+    const bool centered = (flags & ALIGN_CENTER) != 0;
     const char *p = value;
-    while (*p && row * font->size * 5 / 4 + font->size <= h) {
-        size_t length = strcspn(p, "\n");
-        if (length > (size_t)chars) {
-            length = (size_t)chars;
-            size_t split = length;
-            while (split && p[split] != ' ' && p[split] != '/') {
-                --split;
-            }
-            if (split) {
-                length = split;
-            }
-        }
+    for (int row = 0; row < rows; ++row) {
+        size_t length = text_line_length(p, chars);
         append("<text x=\"%d\" y=\"%d\" font-family=\"Roboto,Arial,sans-serif\" "
-               "font-size=\"%d\" fill=\"rgb(%d,%d,%d)\">",
-               x, displayed_y(y + font->size + row * font->size * 5 / 4), font->size, (color >> 16) & 255,
-               (color >> 8) & 255, color & 255);
+               "font-size=\"%d\" font-weight=\"%s\" text-anchor=\"%s\" fill=\"rgb(%d,%d,%d)\">",
+               x + (centered ? w / 2 : 0), displayed_y(y + font->size + row * line_height),
+               font->size, font->bold ? "bold" : "normal", centered ? "middle" : "start",
+               (color >> 16) & 255, (color >> 8) & 255, color & 255);
         escaped(p, length);
         append("</text>");
-        p += length;
-        if (*p == '\n' || *p == ' ') {
-            ++p;
-        }
-        ++row;
+        p = next_text_line(p, length);
     }
     return (char *)p;
 }

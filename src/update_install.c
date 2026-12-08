@@ -71,8 +71,8 @@ static int acquire(ec_config *config, ec_services *services) {
     /* Same exclusive lock as the foreground and background service owners. */
     for (int i = 0; ec_services_open(config, services); ++i) {
         ec_services remote;
-        if (i >= 60 || ec_background_poll(config, &remote) || remote.ssh || remote.ftp)
-            return ec_error("Stop both SSH and FTP before installing or rolling back an update.");
+        if (i >= 60 || ec_background_poll(config, &remote) || remote.ssh || remote.ftp || remote.web)
+            return ec_error("Stop both SSH and FTP, plus WEB, before installing or rolling back an update.");
         struct timespec delay = {0, 50000000};
         nanosleep(&delay, NULL);
     }

@@ -120,6 +120,9 @@ int ec_doctor(const ec_config *config, FILE *out) {
             : config->auth == EC_PASSWORD ? "password"
                                           : "both",
             config->bind_address, config->ftp_port, config->pasv_min, config->pasv_max);
+    fprintf(out, "WEB: %s:%u shared folder=%s auth=%s\n", config->bind_address, config->web_port,
+            config->web_root, config->web_auth == EC_WEB_BASIC ? "basic" :
+            config->web_auth == EC_WEB_NONE ? "none" : "access code");
     fprintf(out, "SSH public keys: %u entries\nSSH password: %s\nFTP password: %s\n",
             ec_key_count(config), ec_has_password(config, "ssh") ? "configured" : "not set",
             ec_has_password(config, "ftp") ? "configured" : "not set");

@@ -10,6 +10,7 @@
 - `config.c`, `credentials.c`, `services.c`, `doctor.c`: configuration/files,
   password/key state, daemon supervision, and diagnostics respectively.
 - `background.c`: private socket protocol, detached service ownership and UI reconnection.
+- `web.c` handles browser sign-in, read-only file access and download workers.
 - `device.c/.h`: shared model normalization, firmware API admission and version identity.
 - `main.c`: the command-line entry point.
 

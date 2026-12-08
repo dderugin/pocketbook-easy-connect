@@ -6,6 +6,7 @@ import os
 import pwd
 import shutil
 import select
+import shlex
 import socket
 import subprocess
 import sys
@@ -49,18 +50,32 @@ class SSHTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def ssh_command(self, method='key', password=None, command='printf easy-connect-ok'):
+    def connection_options(self, method, password):
         env = dict(os.environ, SSH_ASKPASS=str(self.askpass), SSH_ASKPASS_REQUIRE='force',
                    DISPLAY='easy-connect-test', EC_TEST_PASSWORD=password or self.password)
-        args = ['ssh', '-F', '/dev/null', '-p', str(self.port), '-o', 'ConnectTimeout=3',
+        args = ['-F', '/dev/null', '-o', 'ConnectTimeout=3',
                 '-o', 'StrictHostKeyChecking=no', '-o', f'UserKnownHostsFile={self.root}/known_hosts',
                 '-o', 'IdentityAgent=none', '-o', 'IdentitiesOnly=yes', '-o', 'NumberOfPasswordPrompts=1']
         if method == 'key':
             args += ['-o', 'BatchMode=yes', '-o', 'PreferredAuthentications=publickey', '-i', str(self.key)]
         else:
             args += ['-o', 'PubkeyAuthentication=no', '-o', 'PreferredAuthentications=password']
-        args += [f'{pwd.getpwuid(os.geteuid()).pw_name}@127.0.0.1', command]
         return args, env
+
+    def ssh_command(self, method='key', password=None, command='printf easy-connect-ok'):
+        options, env = self.connection_options(method, password)
+        host = f'{pwd.getpwuid(os.geteuid()).pw_name}@127.0.0.1'
+        return ['ssh', '-p', str(self.port), *options, host, command], env
+
+    def scp(self, method, source, destination, *, legacy, recursive=False, password=None):
+        options, env = self.connection_options(method, password)
+        args = ['scp', '-P', str(self.port), *options]
+        if legacy:
+            args.append('-O')
+        if recursive:
+            args.append('-r')
+        return subprocess.run([*args, str(source), str(destination)], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, env=env, timeout=15)
 
     def ssh(self, method='key', password=None, command='printf easy-connect-ok'):
         args, env = self.ssh_command(method, password, command)
@@ -96,6 +111,7 @@ class SSHTests(unittest.TestCase):
             if runtime.startswith('/tmp/easy-connect-'):
                 self.assertFalse((Path(runtime) / 'password.hash').exists())
                 self.assertFalse((Path(runtime) / 'host_ed25519').exists())
+                self.assertFalse((Path(runtime) / 'ssh-bin').exists())
 
     def assert_ssh_ok(self, *args, **kwargs):
         result = self.ssh(*args, **kwargs)
@@ -140,6 +156,71 @@ class SSHTests(unittest.TestCase):
             self.assert_ssh_ok('password')
             self.assertNotEqual(self.ssh().returncode, 0)
             self.assertNotEqual(self.ssh('password', password='a different password').returncode, 0)
+
+    def check_scp_round_trip(self, *, legacy):
+        base = Path(self.temp.name)
+        host = pwd.getpwuid(os.geteuid()).pw_name + '@127.0.0.1'
+
+        def remote(path):
+            if not legacy:
+                return host + ':' + str(path)
+            return host + ':' + shlex.quote(str(path.parent)) + '/' + path.name.replace(' ', r'\ ')
+
+        for method in ('key', 'password'):
+            with self.subTest(method=method), self.server(method):
+                payload = bytes(range(256)) * 600
+                source = base / f'{method} local copy.epub'
+                source.write_bytes(payload)
+                uploaded = self.root / f'{method} stored copy.epub'
+                result = self.scp(method, source, remote(uploaded), legacy=legacy)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(uploaded.read_bytes(), payload)
+
+                downloaded = base / f'{method} downloaded.epub'
+                result = self.scp(method, remote(uploaded), downloaded, legacy=legacy)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(downloaded.read_bytes(), payload)
+
+                folder = base / f'{method} source'
+                folder.mkdir()
+                (folder / 'book.epub').write_bytes(payload)
+                stored_folder = self.root / f'{method} stored folder'
+                result = self.scp(method, folder, remote(stored_folder), legacy=legacy, recursive=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                fetched_folder = base / f'{method} fetched folder'
+                result = self.scp(method, remote(stored_folder), fetched_folder, legacy=legacy, recursive=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((fetched_folder / 'book.epub').read_bytes(), payload)
+
+                if method == 'password':
+                    denied = self.root / 'denied.epub'
+                    result = self.scp(method, source, remote(denied), legacy=legacy, password='incorrect password')
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(denied.exists())
+
+    def test_scp_uses_ssh_authentication_for_uploads_and_downloads(self):
+        self.check_scp_round_trip(legacy=True)
+
+    def test_modern_scp_uses_sftp_with_ssh_authentication(self):
+        self.check_scp_round_trip(legacy=False)
+
+    def test_sftp_client_can_manage_files(self):
+        options, env = self.connection_options('key', None)
+        host = pwd.getpwuid(os.geteuid()).pw_name + '@127.0.0.1'
+        base = Path(self.temp.name)
+        source = base / 'book.epub'
+        downloaded = base / 'download.epub'
+        source.write_bytes(b'PocketBook file')
+        commands = (f'cd "{self.root}"\nmkdir transfer\ncd transfer\n'
+                    f'put "{source}" book.epub\nrename book.epub moved.epub\n'
+                    f'get moved.epub "{downloaded}"\nrm moved.epub\n'
+                    'cd ..\nrmdir transfer\n')
+        with self.server('key'):
+            result = subprocess.run(['sftp', '-P', str(self.port), '-b', '-', *options, host],
+                                    input=commands, capture_output=True, text=True, env=env, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(downloaded.read_bytes(), source.read_bytes())
+        self.assertFalse((self.root / 'transfer').exists())
 
     def test_chacha_and_aes_ciphers_with_key_and_password(self):
         # Exercise the renamed LibTomCrypt Poly1305 code alongside OpenSSL PBKDF2.

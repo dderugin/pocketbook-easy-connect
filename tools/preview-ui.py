@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render both tabs from the actual C device UI, using the host InkView stub."""
+"""Render all service tabs from the actual C device UI, using the host InkView stub."""
 import argparse
 import base64
 import html
@@ -26,7 +26,8 @@ def main():
         (root/'easy-connect.conf').write_text('auth=both\nstate_dir=/mnt/ext1/system/share/easy-connect/state\n')
         events=root/'events.txt'
         events.write_text(f'snapshot {output}/ssh.svg\npress ftp-tab\nsnapshot {output}/ftp.svg\n'
-                          f'press ftp-anonymous\nsnapshot {output}/ftp-anonymous.svg\n')
+                          f'press settings\npress ftp-anonymous\npress done\nsnapshot {output}/ftp-anonymous.svg\n'
+                          f'press web-tab\nsnapshot {output}/web.svg\n')
         environment=dict(os.environ,EC_UI_ROOT=str(root),EC_UI_EVENTS=str(events),
                          EC_UI_WIDTH=str(args.width),EC_UI_HEIGHT=str(args.height),EC_UI_ADDRESS='192.0.2.1')
         if args.theme_reference:
@@ -35,16 +36,17 @@ def main():
     if args.native_font:
         encoded=base64.b64encode(args.native_font.read_bytes()).decode()
         style='<style>@font-face{font-family:Roboto;src:url(data:font/ttf;base64,'+encoded+');}</style>'
-        for name in ('ssh','ftp','ftp-anonymous'):
+        for name in ('ssh','ftp','ftp-anonymous','web'):
             path=output/f'{name}.svg'
             text=path.read_text();at=text.index('>')+1
             path.write_text(text[:at]+style+text[at:])
     images=[]
-    for name in ('ssh','ftp'):
+    for name in ('ssh','ftp','web'):
         encoded=base64.b64encode((output/f'{name}.svg').read_bytes()).decode()
         images.append(f'<image x="{len(images)*(args.width+24)}" y="0" width="{args.width}" height="{args.height}" href="data:image/svg+xml;base64,{encoded}"/>')
-    (output/'tabs.svg').write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{2*args.width+24}" height="{args.height}">'
-                                 f'<rect width="{2*args.width+24}" height="{args.height}" fill="#ddd"/>'+''.join(images)+'</svg>\n')
+    width = len(images) * args.width + (len(images) - 1) * 24
+    (output/'tabs.svg').write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{args.height}">'
+                                 f'<rect width="{width}" height="{args.height}" fill="#ddd"/>'+''.join(images)+'</svg>\n')
     converter=shutil.which('rsvg-convert')
     if converter:
         with tempfile.TemporaryDirectory(prefix='easy-connect-preview-fonts-') as fonts:
@@ -54,7 +56,7 @@ def main():
                 config.write_text('<fontconfig><dir>'+html.escape(str(args.native_font.resolve().parent))+
                                   '</dir><dir>/usr/share/fonts</dir><cachedir>'+fonts+'/cache</cachedir></fontconfig>')
                 environment['FONTCONFIG_FILE']=str(config)
-            for name in ('ssh','ftp','ftp-anonymous','tabs'):
+            for name in ('ssh','ftp','ftp-anonymous','web','tabs'):
                 subprocess.run([converter,str(output/f'{name}.svg'),'-o',str(output/f'{name}.png')],check=True,env=environment)
     print(output/'tabs.png' if converter else output/'tabs.svg')
 

@@ -46,7 +46,7 @@ static void check_named_controls(void) {
 }
 
 static void check_text_regions(void) {
-    CHECK(!rectangles_overlap(ui_text_bounds(UI_TEXT_ADDRESS), ui_control_bounds(UI_CONNECT_WIFI)));
+    CHECK(!rectangles_overlap(ui_text_bounds(UI_TEXT_NETWORK), ui_control_bounds(UI_CONNECT_WIFI)));
     for (ui_text_id id = 0; id < UI_TEXT_COUNT; ++id) {
         ui_rect bounds = ui_text_bounds(id);
         CHECK(bounds.x >= 0 && bounds.y >= 0);
@@ -57,46 +57,46 @@ static void check_text_regions(void) {
     CHECK(ui_text_bounds(UI_TEXT_COUNT).width == 0);
 }
 
-static void check_hit_regions(ui_tab tab, const ec_config *config) {
+static void check_hit_regions(ui_tab tab, const ec_config *config, bool settings) {
     for (ui_control_id id = UI_CONTROL_NONE + 1; id < UI_CONTROL_COUNT; ++id) {
-        if (!ui_control_visible(id, tab, config)) {
+        if (!ui_control_visible(id, tab, config, settings)) {
             continue;
         }
         ui_rect bounds = ui_control_bounds(id);
-        CHECK(ui_hit_test(tab, config, bounds.x, bounds.y) == id);
-        CHECK(ui_hit_test(tab, config, bounds.x + bounds.width / 2, bounds.y + bounds.height / 2) ==
+        CHECK(ui_hit_test(tab, config, settings, bounds.x, bounds.y) == id);
+        CHECK(ui_hit_test(tab, config, settings, bounds.x + bounds.width / 2, bounds.y + bounds.height / 2) ==
               id);
-        CHECK(ui_hit_test(tab, config, bounds.x + bounds.width - 1, bounds.y + bounds.height - 1) ==
+        CHECK(ui_hit_test(tab, config, settings, bounds.x + bounds.width - 1, bounds.y + bounds.height - 1) ==
               id);
         /* A control's right and bottom edges belong to neither its drawn area nor its hit area. */
-        CHECK(ui_hit_test(tab, config, bounds.x + bounds.width, bounds.y) != id);
-        CHECK(ui_hit_test(tab, config, bounds.x, bounds.y + bounds.height) != id);
+        CHECK(ui_hit_test(tab, config, settings, bounds.x + bounds.width, bounds.y) != id);
+        CHECK(ui_hit_test(tab, config, settings, bounds.x, bounds.y + bounds.height) != id);
         for (ui_control_id other = id + 1; other < UI_CONTROL_COUNT; ++other) {
-            if (ui_control_visible(other, tab, config)) {
+            if (ui_control_visible(other, tab, config, settings)) {
                 CHECK(!rectangles_overlap(bounds, ui_control_bounds(other)));
             }
         }
     }
-    CHECK(ui_hit_test(tab, config, -1, -1) == UI_CONTROL_NONE);
-    CHECK(ui_hit_test(tab, config, UI_CANVAS_WIDTH, UI_CANVAS_HEIGHT) == UI_CONTROL_NONE);
+    CHECK(ui_hit_test(tab, config, settings, -1, -1) == UI_CONTROL_NONE);
+    CHECK(ui_hit_test(tab, config, settings, UI_CANVAS_WIDTH, UI_CANVAS_HEIGHT) == UI_CONTROL_NONE);
 }
 
 static void check_visibility_and_gaps(void) {
     ec_config config = {0};
-    CHECK(!ui_control_visible(UI_SSH_SET_PASSWORD, UI_TAB_SSH, &config));
+    CHECK(!ui_control_visible(UI_SSH_SET_PASSWORD, UI_TAB_SSH, &config, true));
     config.auth = EC_PASSWORD;
-    CHECK(ui_control_visible(UI_SSH_SET_PASSWORD, UI_TAB_SSH, &config));
-    CHECK(!ui_control_visible(UI_SSH_SET_PASSWORD, UI_TAB_FTP, &config));
-    CHECK(!ui_control_visible(UI_FTP_PORT, UI_TAB_SSH, &config));
-    CHECK(!ui_control_visible(UI_SSH_PORT, UI_TAB_FTP, &config));
+    CHECK(ui_control_visible(UI_SSH_SET_PASSWORD, UI_TAB_SSH, &config, true));
+    CHECK(!ui_control_visible(UI_SSH_SET_PASSWORD, UI_TAB_FTP, &config, false));
+    CHECK(!ui_control_visible(UI_FTP_PORT, UI_TAB_SSH, &config, false));
+    CHECK(!ui_control_visible(UI_SSH_PORT, UI_TAB_FTP, &config, false));
     config.ftp_auth = EC_FTP_ANONYMOUS;
-    CHECK(!ui_control_visible(UI_FTP_SET_PASSWORD, UI_TAB_FTP, &config));
+    CHECK(!ui_control_visible(UI_FTP_SET_PASSWORD, UI_TAB_FTP, &config, true));
 
     ui_rect left = ui_control_bounds(UI_SSH_KEYS);
     ui_rect right = ui_control_bounds(UI_SSH_PASSWORD);
     CHECK(left.x + left.width < right.x);
     int gap_x = (left.x + left.width + right.x) / 2;
-    CHECK(ui_hit_test(UI_TAB_SSH, &config, gap_x, left.y + left.height / 2) == UI_CONTROL_NONE);
+    CHECK(ui_hit_test(UI_TAB_SSH, &config, true, gap_x, left.y + left.height / 2) == UI_CONTROL_NONE);
 }
 
 static void check_native_toolbar(void) {
@@ -134,10 +134,22 @@ int main(void) {
         config.auth = ssh_auth;
         for (ec_ftp_auth ftp_auth = EC_FTP_PASSWORD; ftp_auth <= EC_FTP_ANONYMOUS; ++ftp_auth) {
             config.ftp_auth = ftp_auth;
-            check_hit_regions(UI_TAB_SSH, &config);
-            check_hit_regions(UI_TAB_FTP, &config);
+            check_hit_regions(UI_TAB_SSH, &config, false);
+            check_hit_regions(UI_TAB_FTP, &config, false);
+            check_hit_regions(UI_TAB_SSH, &config, true);
+            check_hit_regions(UI_TAB_FTP, &config, true);
         }
     }
+    for (ec_web_auth auth = EC_WEB_CODE; auth <= EC_WEB_BASIC; ++auth) {
+        config.web_auth = auth;
+        check_hit_regions(UI_TAB_WEB, &config, false);
+        check_hit_regions(UI_TAB_WEB, &config, true);
+    }
+    CHECK(ui_control_visible(UI_SERVICE_TOGGLE, UI_TAB_WEB, &config, false));
+    CHECK(!ui_control_visible(UI_SERVICE_TOGGLE, UI_TAB_WEB, &config, true));
+    CHECK(!ui_control_visible(UI_WEB_PORT, UI_TAB_WEB, &config, false));
+    CHECK(ui_control_visible(UI_WEB_PORT, UI_TAB_WEB, &config, true));
+
     puts("Layout bounds, names, visibility, gaps, and hit regions passed for every access mode.");
     return 0;
 }

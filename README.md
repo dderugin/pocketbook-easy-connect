@@ -1,14 +1,15 @@
-# Easy Connect — SSH and FTP servers for PocketBook
+# Easy Connect — browser, FTP and SSH access for PocketBook
 
-Run an **SSH server and FTP server on your PocketBook e-reader**. Transfer books
-and files over Wi-Fi from an FTP client, or use an SSH client for remote shell
-access. Easy Connect uses Dropbear and vsftpd, runs without root, and works
-independently of CoolReader.
+Manage files on your PocketBook e-reader from a web browser. Use
+FTP for wireless transfers or SSH for remote shell access. Easy Connect uses
+Dropbear and vsftpd, runs without root, and works independently of CoolReader.
 
+- **Browser file access:** browse, upload, download, rename and remove files and folders on a phone or laptop.
 - **Wireless book transfers:** upload, download, rename and organize files with FTP.
-- **Remote shell access:** connect over SSH with a password or public key.
-- **Background services:** run SSH and FTP independently and keep them running
-  after closing the interface; reopen the app to stop either service.
+- **SSH and secure file transfer:** use a password or public key for shell access,
+  SFTP, and SCP.
+- **Background services:** run WEB, SSH and FTP independently. They continue after closing
+  the interface. Reopen the app to stop a service.
 - **Library refresh and Wi-Fi updates:** rescan books after transfers and check
   for verified application updates from the reader.
 
@@ -16,16 +17,18 @@ independently of CoolReader.
 
 ## Quick start
 
-1. Download the shared install ZIP from the guide. For an upgrade, stop both
+1. Download the shared install ZIP from the guide. For an upgrade, stop all running
    services and close Easy Connect before replacing files over USB.
 2. Merge `applications` and `system` into the reader's USB storage root, safely
    eject, and open **Applications → EasyConnect**. Tap the **Wi-Fi** toolbar icon to connect.
-3. Choose SSH or FTP, set its password and press **Start**. Use the username and
-   address displayed in that tab. Default ports are **2222 for SSH** and **2121 for FTP**.
-4. Connect from a client on your computer. After transferring books, refresh the
-   Library in Easy Connect. Use **Stop** to end a service when finished.
+3. Open **WEB** and tap **Start WEB**. On a phone or laptop connected to the same Wi-Fi,
+   open the address shown on the reader and enter its access code. Use the upload
+   buttons or the **⋯** menu beside an item to manage files and folders.
+4. For FTP or SSH, open its tab, set a password, and use the connection details
+   shown there. After transferring books, refresh the Library in Easy Connect.
+   Use **Stop** when you finish with a service.
 
-FTP is unencrypted. **SFTP, SCP and FTPS are not included.** See the guide's
+FTP is unencrypted. Start **SSH** and use SFTP or SCP for encrypted transfers. See the guide's
 [SSH instructions](https://readertools.eu/easy-connect/manual/#ssh),
 [FTP instructions](https://readertools.eu/easy-connect/manual/#ftp) and
 [security notes](https://readertools.eu/easy-connect/manual/#security).
@@ -91,16 +94,16 @@ have limited physical SSH/FTP evidence, which does not validate this binary.
 ## Wi-Fi updates
 
 The top bar in version 0.3.2 has native **Check for updates** (two circular arrows)
-and **Version** (information) icons in both tabs. Connect to Wi-Fi, choose Check for updates, and confirm Download
+and **Version** (information) icons in every tab. Connect to Wi-Fi, choose Check for updates, and confirm Download
 when a newer compatible version is available. The download uses HTTPS with
 certificate verification; a SHA-256 check and package/model/API checks run before
 anything is installed. The stable channel compares numeric MAJOR.MINOR.PATCH
 versions and never offers a downgrade.
 
-Checking and downloading leave SSH, FTP and active connections running. After
-verification, choose **Restart now** to explicitly stop both services and install,
+Checking and downloading leave WEB, SSH, FTP and active connections running. After
+verification, choose **Restart now** to explicitly stop all services and install,
 or **Later** to keep them running. A staged update installs on a later launch
-when both services have stopped. Reopening the interface while services are
+when all services have stopped. Reopening the interface while services are
 running keeps the current runtime in place. Home, Back and ordinary app exit
 continue to leave services running. Closing/backgrounding during a transfer
 cancels it without replacing the installed app.
@@ -132,7 +135,7 @@ shown on your device.
 
 The toolbar has **Home** and **Connect Wi-Fi** on the left, then **Refresh Library**, **Save diagnostics**,
 **Check for updates** and **Version** on the right. Home closes the interface and starts a Library
-refresh; running SSH and FTP services continue. Reopen Easy Connect and press
+refresh. Running services continue. Reopen Easy Connect and press
 **Stop** in the corresponding tab to end a service. The previews show both
 services stopped; SSH “Key or password” is an example selection.
 
@@ -147,7 +150,7 @@ for installation and connection steps.
 - Persistent per-device Ed25519 host keys and host-key fingerprint output.
 - Configuration validation, private runtime staging, exclusive session lock,
   server supervision, startup checks, and a background controller independent of the UI.
-- Two InkView tabs, SSH and FTP, each with daemon status, independent Start/Stop
+- Three InkView tabs, WEB, SSH and FTP, each with service status, independent Start/Stop
   buttons, connection details and saved configuration.
 - Native firmware Home, refresh and diagnostics icons with the system application-caption font.
 - On-device password setup with masked entry and confirmation, plus SSH public
@@ -181,7 +184,7 @@ python3 tests/test_ftp.py build/easy-connect
 python3 tests/test_background.py build/easy-connect
 python3 tests/test_sessions.py build/ec-ui-test
 
-# Render both tabs from the actual C drawing code. Native assets remain local.
+# Render all service tabs from the actual C drawing code. Native assets remain local.
 python3 tools/native_theme.py work/firmware/pb632-native-theme.pbt --output work/native-ui-reference/pb632
 python3 tools/preview-ui.py --build build --theme-reference work/native-ui-reference/pb632 --out work/ui-preview
 ```
@@ -244,10 +247,10 @@ this copies a build tool without registering or changing system emulation. The h
 `toolchain-touch-hd3.cmake` filename forwards to the shared toolchain.
 
 Before packaging, the pipeline runs native controller/UI/SSH/FTP/session tests,
-then checks all five ARM executables against all five firmware dependency
-closures and verifies the native theme has the caption style and all six toolbar icons. QEMU probes exercise password/filesystem operations, real SSH key and
-password login, authentication rejection, passive FTP transfers and anonymous
-FTP. The UI loader is checked separately; physical rendering and device events
+then checks the five packaged ARM executables and bundled SFTP helper against
+all five firmware dependency closures and verifies the native theme has the caption style and all six toolbar icons. QEMU probes exercise password/filesystem operations, real SSH key and
+password login, file transfers with SFTP and both SCP modes, authentication
+rejection, passive FTP transfers and anonymous FTP. The UI loader is checked separately; physical rendering and device events
 remain unverified. Static crypto symbols are hidden from firmware libraries, and
 the launcher applies the firmware executable-stack compatibility setting.
 
@@ -264,7 +267,7 @@ computer. Missing or stale firmware/binary/source evidence blocks packaging.
 
 ## Install and configure
 
-For an upgrade, press **Stop** in both the SSH and FTP tabs, then tap the
+For an upgrade, press **Stop** in each running service tab, then tap the
 **Home** icon before connecting USB and replacing files. Closing the UI alone
 leaves its background controller and any running services active. If files were
 replaced while services were running, safely eject USB and fully power the
@@ -290,36 +293,57 @@ Wi-Fi keepalive and suspend/USB behavior still need physical-device validation.
 
 ### Device interface
 
-The **SSH** tab shows daemon status, its connection command, Start/Stop buttons,
-Public key / Password / Key or password selection, editable port, password
-configuration status and setup button, and public-key installation details.
-The server fingerprint is displayed after the host key has been created.
+The **SSH**, **FTP** and **WEB** tabs share the same layout. The connection card
+shows the command or address, service status and sign-in details. The main button
+connects Wi-Fi when needed and starts or stops the selected service.
+Open **Settings** to make changes, then tap **Done** to return. You can edit
+settings while offline or view them while the service is running.
 
-The **FTP** tab shows daemon status, its connection URL, Start/Stop buttons,
-Password / No password selection, editable control/passive ports and starting
-folder, and the relevant username/password or anonymous-login details.
+- **SSH** shows the host fingerprint on its main screen. Settings include the
+  port, sign-in method, public-key file path and password controls. The main
+  screen also shows SFTP and SCP commands.
+- **FTP** shows its starting folder on the main screen. Settings include the
+  control and passive ports, starting folder and password or anonymous access.
+- **WEB** defaults to port **8080**, internal storage (`/mnt/ext1`), and a fresh
+  access code each time WEB starts.
 
-The interface checks the device IP address every second. While no address is
-available, service buttons and settings are disabled and a Wi-Fi connection
-hint is shown. Controls enable automatically when an address appears; no manual
-refresh is required. Tabs, Stop and all six top-bar icons remain available offline.
+- **Access code** asks for the code shown on the reader.
+- **Basic Auth** uses the browser’s native sign-in prompt. Set a username and a
+  password of at least 12 characters in WEB **Settings**. Stop WEB before changing
+  either credential.
+- **No authentication** gives anyone who can reach the WEB port access to change
+  shared files.
+
+WEB uses plain HTTP, which leaves Basic Auth credentials and file transfers
+unencrypted. Use it on trusted Wi-Fi and press **Stop** when you finish.
+
+In the browser, search within the current folder or tap a file to download it.
+Use the **⋯** menu to rename or
+remove an item, or download a folder as a ZIP (under 4 GiB and 65,535 entries).
+Removing a folder permanently removes its contents. Uploads and renames preserve
+existing items with the same name. **Upload folder** preserves the structure of files selected by the
+browser. Use **New folder** for empty folders.
+
+The default share excludes the internal `system` folder. Hidden entries, symbolic
+links, and Easy Connect’s installation and state folders are excluded from browsing.
+
+The interface checks the device IP address every second. When it detects a connection,
+**Connect Wi-Fi** becomes **Start** for the selected service. A running service can
+still be stopped after Wi-Fi disconnects.
 The **Home** icon on the left closes Easy Connect. Beside it, the **Wi-Fi** icon
 disables airplane mode if needed, enables Wi-Fi, and connects to a saved network.
 If no saved network is available, the firmware opens its network picker. The
 connection runs asynchronously, reports success or failure, and updates the
 address automatically. The Wi-Fi icon is dimmed and disabled while connected,
-and becomes available again after the connection is lost. Running SSH/FTP services continue through the overlay.
+and becomes available again after the connection is lost. Running services continue through the overlay.
 The circular-arrow icon
 refreshes the Library, and the native diagnostics icon saves a diagnostics report.
 
-Changes save immediately and survive app restarts. Configuration for a running
-daemon is locked; stop that daemon before editing it. Stopping SSH leaves FTP
-running, and stopping FTP leaves SSH running. Keyboard overlays do not stop the
-other daemon. Home, Back, closing and backgrounding leave both services and active transfers
-running. Reopen Easy Connect to see their status and press **Stop** in either
-tab to stop that service. The other service continues. The controller exits and
-removes its staged credentials when both services are stopped. A reboot stops
-all services; they are not automatically started again.
+Changes save immediately and survive app restarts. Stop a service before editing
+its settings. Home, Back, closing and backgrounding leave services and active
+transfers running. Reopen Easy Connect and press **Stop** in the corresponding tab
+to end a service. The controller exits and removes its staged credentials when
+all services have stopped. After a reboot, start each service when you need it.
 
 Each password is entered twice with masked input and saved as a salted verifier.
 Existing passwords are never displayed. Public key import is currently via USB;
@@ -360,7 +384,7 @@ physical acceptance testing on each model.
 
 The UI reconnects to its controller through a private socket under
 `/tmp/easy-connect-UID/`. The controller runs as the launching account and owns
-its SSH/FTP supervisors; closing or even force-killing the UI leaves it running.
+its WEB, SSH and FTP processes. They continue even if the UI is force-closed.
 Only the same account can control it, and Stop targets its owned processes
 rather than trusting saved PID files. Existing settings are shown and locked
 for running services after reopening the UI. No additional executable is
@@ -372,10 +396,11 @@ For command-line control of UI-started services:
 system/share/easy-connect/bin/easy-connect background-status
 system/share/easy-connect/bin/easy-connect background-stop ssh
 system/share/easy-connect/bin/easy-connect background-stop ftp
+system/share/easy-connect/bin/easy-connect background-stop web
 ```
 
-`background-start ssh|ftp` also starts the shared controller on demand.
-The developer command `serve ssh|ftp|both` continues to run in the foreground
+`background-start ssh|ftp|web` also starts the shared controller on demand.
+The developer command `serve ssh|ftp|web|both` continues to run in the foreground
 and stops its own services on Ctrl-C/SIGTERM.
 
 ### SSH public keys
@@ -401,11 +426,31 @@ provide root access. Firmware may deny PTY allocation to the normal reader accou
 The connection hint uses `ssh -T` to skip PTY allocation and `/bin/sh -i` to show
 a shell prompt over ordinary pipes. The shell may print "can't access tty; job
 control turned off"; basic commands still work. Terminal applications and job
-control require PTY access. Physical-reader verification remains pending. SFTP and SCP support are not included yet.
+control require PTY access. Physical-reader verification remains pending.
+
+### SFTP and SCP file transfers
+
+Start **SSH** on the PocketBook. SFTP and SCP share the shell service’s address,
+port, username, SSH key or password, and server fingerprint.
+
+```sh
+# Browse files interactively.
+sftp -P 2222 DEVICE_USER@DEVICE_IP
+
+# Upload a book, then download it.
+scp -P 2222 book.epub DEVICE_USER@DEVICE_IP:/mnt/ext1/
+scp -P 2222 DEVICE_USER@DEVICE_IP:/mnt/ext1/book.epub .
+```
+
+In an SFTP client, enter the address and port shown on the reader and open
+`/mnt/ext1/` for internal storage. With `scp`, add `-r` for directories and
+`-i ~/.ssh/pocketbook` if you use a separate key. OpenSSH's `-O` option still
+selects the legacy SCP protocol. Transfers use the launching account’s file
+permissions.
 
 ### SSH password
 
-Use **SSH → Password / Key or password → Set password**, or run the host tool
+Use **SSH → Settings → Password / Key or password → Set password**, or run the host tool
 while the reader is mounted over USB:
 
 ```sh
@@ -430,14 +475,14 @@ Easy Connect, with no account switching or privileged operations. Existing
 configurations with `ftp_user=reader` work if that is the launching account;
 otherwise change them to `current`. The account must have a non-root UID.
 The default `ftp_auth=password` uses the account shown on the device screen and
-the separate FTP password. Set it in **FTP → Password → Set password** or with
+the separate FTP password. Set it in **FTP → Settings → Password → Set password** or with
 the host tool above. The default control port is **2121**; passive data ports are
 **50000–50009**. Active-mode FTP is disabled.
 Plain FTP sends passwords and file contents unencrypted; use it on a trusted LAN.
 macOS Finder mounts FTP connections read-only. Use an FTP client with upload
 support to create, upload, rename or delete files.
 
-**FTP → No password** saves `ftp_auth=anonymous`. Clients log in as `anonymous`
+**FTP → Settings → No password** saves `ftp_auth=anonymous`. Clients log in as `anonymous`
 (or `ftp`) without an application password. No password file is required. This
 mode explicitly permits listing, downloads, uploads, rename, deletion and directory
 creation under the same OS account permissions. Anyone who can reach the FTP port
@@ -469,6 +514,7 @@ not covered by the rootless transfer tests.
 easy-connect --root /absolute/application/folder doctor
 easy-connect --root /absolute/application/folder serve ssh
 easy-connect --root /absolute/application/folder serve ftp
+easy-connect --root /absolute/application/folder serve web
 easy-connect --root /absolute/application/folder serve both
 easy-connect --root /absolute/application/folder fingerprint
 ```
@@ -522,12 +568,14 @@ firmware and diagnostics; do not infer hardware support from an emulator result.
 
 ## Sources and license
 
-New project code: GPL-2.0-or-later; see `LICENSE`. Dropbear retains its upstream
-license notices; vsftpd is GPL v2. Build adapters are in `tools/dependencies.py`
-and `adapters/password.h`; source archive versions/hashes are in `dependencies.json`.
+New project code is GPL-2.0-or-later. See `LICENSE`. Dropbear and the bundled
+OpenSSH SFTP server retain their upstream license notices. vsftpd is GPL v2.
+Build adapters are in `tools/dependencies.py` and `adapters/password.h`. Source
+archive versions and hashes are in `dependencies.json`.
 The application-specific password adapter keeps each daemon's protocol handling
 and the controller restricts SSH to the launching UID.
 
 - [Dropbear upstream](https://github.com/mkj/dropbear)
+- [OpenSSH portable upstream](https://www.openssh.com/portable.html)
 - [vsftpd upstream](https://security.appspot.com/vsftpd.html)
 - [vsftpd rootless restrictions](https://security.appspot.com/vsftpd/vsftpd_conf.html)

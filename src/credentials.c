@@ -16,6 +16,9 @@ static const char *password_file(const char *service) {
     if (!strcmp(service, "ftp")) {
         return "ftp-password.hash";
     }
+    if (!strcmp(service, "web")) {
+        return EC_WEB_PASSWORD_FILE;
+    }
     return NULL;
 }
 
@@ -36,6 +39,10 @@ int ec_set_password(const ec_config *config, const char *service, const char *pa
     if (length < EC_PASSWORD_MIN_BYTES || length > EC_PASSWORD_MAX_BYTES ||
         strpbrk(password, "\r\n")) {
         return ec_error("password must contain 12-1024 bytes without newlines");
+    }
+    if (!strcmp(service, "web")) {
+        for (const unsigned char *c = (const unsigned char *)password; *c; ++c)
+            if (*c < 32 || *c == 127) return ec_error("WEB passwords cannot contain control characters");
     }
     struct stat metadata;
     if (lstat(config->state, &metadata)) {

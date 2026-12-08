@@ -58,7 +58,7 @@ class SessionTests(unittest.TestCase):
 
     def open_ui(self):
         self.process=subprocess.Popen([str(BINARY)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.err,
-            text=True,bufsize=1,env=dict(os.environ,EC_UI_ROOT=str(self.root),EC_UI_EVENTS='-',
+            text=True,bufsize=1,env=dict(os.environ,EC_UI_ROOT=str(self.root),EC_UI_EVENTS='-', EC_UI_ADDRESS='127.0.0.1',
                                       EC_UI_SCANNER=str(self.root/'scanner.app'), EC_UI_EXIT_SCAN_TIMEOUT_MS='1000', EC_UI_HELPER='1'))
         self.pending=b''
 
@@ -88,8 +88,15 @@ class SessionTests(unittest.TestCase):
                            capture_output=True, timeout=12, check=True)
 
     def tab(self,tab): self.command('press ' + tab + '-tab')
-    def start(self,tab): self.tab(tab); self.command('press start')
-    def stop(self,tab): self.tab(tab); self.command('press stop')
+    def start(self,tab):
+        self.tab(tab)
+        self.assertIn('Start ' + tab.upper(), self.ui_text())
+        self.command('press service-toggle')
+
+    def stop(self,tab):
+        self.tab(tab)
+        self.assertIn('Stop ' + tab.upper(), self.ui_text())
+        self.command('press service-toggle')
 
     def ssh(self):
         user=pwd.getpwuid(os.geteuid()).pw_name
@@ -236,20 +243,20 @@ class SessionTests(unittest.TestCase):
     def test_running_settings_locked_and_other_tab_keyboard_keeps_ssh_alive(self):
         self.start('ssh')
         before=(self.root/'easy-connect.conf').read_bytes()
-        self.command('press ssh-password')
+        self.command('press settings'); self.command('press ssh-password')
         self.assertEqual((self.root/'easy-connect.conf').read_bytes(),before)
-        self.tab('ftp'); self.command('press ftp-port'); self.command('hide')
+        self.tab('ftp'); self.command('press settings'); self.command('press ftp-port'); self.command('hide')
         self.command(f'key {self.new_port}')
         self.assertIn(f'ftp_port={self.new_port}',(self.root/'easy-connect.conf').read_text())
         self.ssh()
 
     def test_anonymous_then_password_setup_from_ui(self):
         (self.root/'state/ftp-password.hash').unlink()
-        self.tab('ftp'); self.command('press ftp-anonymous'); self.start('ftp')
+        self.tab('ftp'); self.command('press settings'); self.command('press ftp-anonymous'); self.start('ftp')
         with self.ftp('anonymous','unused') as ftp:
             ftp.storbinary('STOR anonymous.txt',io.BytesIO(b'no password required'))
         self.assertEqual((self.share/'anonymous.txt').read_bytes(),b'no password required')
-        self.stop('ftp'); self.command('press ftp-password')
+        self.stop('ftp'); self.command('press settings'); self.command('press ftp-password')
         self.command('press ftp-set-password'); self.command('key '+self.password); self.command('key '+self.password)
         self.start('ftp')
         with self.ftp() as ftp: self.assertIn('anonymous.txt',ftp.nlst())
@@ -263,7 +270,7 @@ class SessionTests(unittest.TestCase):
                 with self.subTest(event=event, resume=resume):
                     self.command(event)
                     self.ssh()
-                    with self.ftp() as ftp: self.assertEqual(Path(ftp.pwd()), self.share)
+                    with self.ftp() as ftp: self.assertEqual(Path(ftp.pwd()).resolve(), self.share.resolve())
                     self.command(resume)
                     for tab in ('ssh', 'ftp'):
                         self.tab(tab)
@@ -337,14 +344,15 @@ class SessionTests(unittest.TestCase):
             if client.poll() is None: client.terminate(); client.wait(timeout=5)
             client.stdout.close(); client.stderr.close()
 
-    def test_disabled_start_stop_buttons_are_idempotent(self):
-        self.stop('ssh'); self.stop('ftp')
-        self.start('ssh'); self.start('ftp')
+    def test_primary_action_reflects_each_services_state(self):
         before = (self.root / 'easy-connect.conf').read_bytes()
-        self.start('ssh'); self.start('ftp')
-        self.ssh()
-        with self.ftp() as ftp:
-            self.assertEqual(Path(ftp.pwd()).resolve(), self.share.resolve())
+        for tab, port in (('ssh', self.ssh_port), ('ftp', self.ftp_port)):
+            self.start(tab)
+            self.assertIn('RUNNING', self.ui_text())
+            self.stop(tab)
+            self.assertIn('STOPPED', self.ui_text())
+            self.assertIn('Start ' + tab.upper(), self.ui_text())
+            self.assert_closed(port)
         self.assertEqual((self.root / 'easy-connect.conf').read_bytes(), before)
 
     def test_failed_ssh_start_keeps_ftp_running_and_can_recover(self):
@@ -367,10 +375,11 @@ class SessionTests(unittest.TestCase):
         self.start('ftp')
         before = (self.root / 'easy-connect.conf').read_bytes()
         password = (self.root / 'state/ftp-password.hash').read_bytes()
+        self.command('press settings')
         for event in ('press ftp-anonymous', 'press ftp-port', 'press ftp-passive-min',
                     'press ftp-passive-max', 'press ftp-root', 'press ftp-set-password'):
             self.command(event)
-            self.assertIn('Stop this daemon', self.ui_text())
+            self.assertIn('Stop FTP to edit these settings.', self.ui_text())
         self.assertEqual((self.root / 'easy-connect.conf').read_bytes(), before)
         self.assertEqual((self.root / 'state/ftp-password.hash').read_bytes(), password)
         with self.ftp() as ftp:

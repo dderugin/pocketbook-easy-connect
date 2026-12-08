@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Add SFTP and SCP to the SSH tab. Modern OpenSSH clients can transfer files
+  with `scp` using its default SFTP transport, and legacy SCP is also supported.
+
+- Unify the SSH, FTP and WEB tabs around a connection card, one service action,
+  and a separate Settings screen.
+
+- Add a WEB tab for managing PocketBook files and folders from a phone or laptop
+  over Wi-Fi. Choose a fresh access code, HTTP Basic Auth with a configurable
+  username and password, or no authentication.
+- Browse, upload, download, rename and remove items, create folders, and download
+  folders as ZIP archives.
+
 ## 0.3.3 — 2026-11-23
 
 - Expand the ARMv7 softfp model registry from 5 to 20 model IDs.

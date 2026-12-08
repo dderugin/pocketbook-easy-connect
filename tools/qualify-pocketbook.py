@@ -22,10 +22,12 @@ from verification import binaries, hashes
 from native_theme import read_theme
 
 
-def emulated_command(qemu, runtime, binary, arguments=(), environment=()):
+def emulated_command(qemu, runtime, binary, arguments=(), environment=(), argv0=None):
     command = [qemu['path'], '-cpu', 'cortex-a7', '-L', runtime,
                '-E', 'LD_LIBRARY_PATH=' + str(runtime / 'lib'),
                '-E', 'GLIBC_TUNABLES=glibc.rtld.execstack=2']
+    if argv0 is not None:
+        command.extend(['-0', argv0])
     for name, value in environment:
         command.extend(['-E', name + '=' + value])
     # The pinned binfmt image defaults to the kernel's preserve-argv0 calling
@@ -34,19 +36,40 @@ def emulated_command(qemu, runtime, binary, arguments=(), environment=()):
     return command + list(arguments)
 
 
-def wrapper(path, binary, runtime, qemu):
-    command = emulated_command(qemu, runtime, binary)
-    path.write_text('#!/bin/sh\nexec ' + shlex.join(str(x) for x in command) + ' "$@"\n')
+def wrapper(path, binary, runtime, qemu, sftp_wrapper=None):
+    def exec_line(argv0=None):
+        command = emulated_command(qemu, runtime, binary, argv0=argv0)
+        return 'exec ' + shlex.join(str(x) for x in command) + ' "$@"\n'
+
+    script = '#!/bin/sh\n'
+    if path.name == 'dropbear':
+        # The controller's scp symlink points at this wrapper during emulation.
+        script += 'if [ "${0##*/}" = scp ]; then\n    ' + exec_line('scp') + 'fi\n'
+    if sftp_wrapper is not None:
+        # The guest shell runs on the host. Stage a launcher for the verified ARM helper.
+        script += ('if [ "$#" -eq 1 ] && [ "$1" = --easy-connect-sftp-server ]; then\n'
+                   f'    exec cat {shlex.quote(str(sftp_wrapper))}\nfi\n')
+    path.write_text(script + exec_line())
     path.chmod(0o755)
 
 
-def functional_probes(device, paths, build, host_build, runtime, qemu, output):
+def extract_sftp_server(target, dropbear, runtime, qemu):
+    command = emulated_command(qemu, runtime, dropbear, ['--easy-connect-sftp-server'])
+    with target.open('wb') as output:
+        subprocess.run(command, stdout=output, check=True, timeout=10)
+    target.chmod(0o700)
+
+
+def functional_probes(device, paths, sftp_server, build, host_build, runtime, qemu, output):
     cases = {'core': ['test_private_directory_creation_and_reuse',
                        'test_private_copy_rejects_symlinks_without_changing_victim',
                        'test_password_roundtrip_matches_independent_pbkdf2',
                        'test_password_salts_and_service_separation',
                        'test_config_roundtrip_preserves_all_values_and_private_mode'],
-             'ssh': ['test_key_only_and_password_rejection', 'test_password_only_and_key_rejection'],
+             'ssh': ['test_key_only_and_password_rejection', 'test_password_only_and_key_rejection',
+                     'test_scp_uses_ssh_authentication_for_uploads_and_downloads',
+                     'test_modern_scp_uses_sftp_with_ssh_authentication',
+                     'test_sftp_client_can_manage_files'],
              'ftp': ['test_roundtrip_and_file_owner', 'test_wrong_password_and_username_rejected',
                      'test_anonymous_mode_needs_no_password_file'],
              'background': ['test_detached_controller_and_independent_explicit_stop'],
@@ -68,7 +91,10 @@ def functional_probes(device, paths, build, host_build, runtime, qemu, output):
         shutil.copy2(ROOT / 'tools/set-password.py', context / 'tools/set-password.py')
         staged = context / 'work/stage/bin'
         staged.mkdir(parents=True)
-        for name in ('dropbear', 'dropbearkey', 'vsftpd'):
+        sftp_wrapper = context / 'sftp-server'
+        wrapper(sftp_wrapper, sftp_server, runtime, qemu)
+        wrapper(staged / 'dropbear', paths['dropbear'], runtime, qemu, sftp_wrapper)
+        for name in ('dropbearkey', 'vsftpd'):
             wrapper(staged / name, paths[name], runtime, qemu)
         core = context / 'core-driver'
         wrapper(core, build / 'ec-runtime-test', runtime, qemu)
@@ -172,7 +198,11 @@ def main():
         item = {'native_theme': native_theme, 'firmware': device['software_version'], 'archive_sha256': device['archive']['sha256'], 'binaries': {}}
         for name, path in paths.items():
             item['binaries'][name] = check_runtime(path, runtime, readelf, abi)
-        item['functional_tests'] = functional_probes(device['id'], paths, args.build, args.host_build, runtime, qemu, output)
+        sftp_server = output / 'sftp-server'
+        extract_sftp_server(sftp_server, paths['dropbear'], runtime, qemu)
+        item['binaries']['sftp-server'] = check_runtime(sftp_server, runtime, readelf, abi)
+        item['functional_tests'] = functional_probes(device['id'], paths, sftp_server, args.build,
+                                                     args.host_build, runtime, qemu, output)
         version = run(emulated_command(qemu, runtime, paths['easy-connect'], ['--version']))
         if version['exit_code'] != 0 or profile['version'] not in version['stdout']:
             raise ValueError('ARM controller version probe failed')
@@ -186,7 +216,7 @@ def main():
             raise ValueError('UI executable did not load on ' + device['id'])
         item['status'] = 'passed'
         report['devices'][device['model'].upper()] = item
-        print(device['id'] + ': five ELF checks and ' + str(len(item['functional_tests'])) + ' firmware functional probes passed', flush=True)
+        print(device['id'] + ': six ELF checks and ' + str(len(item['functional_tests'])) + ' firmware functional probes passed', flush=True)
     if before != source_metadata(ROOT): raise ValueError('Source changed during firmware verification')
     report['status'] = 'passed'
     (args.build / 'firmware-tests.json').write_text(json.dumps(report, indent=2) + '\n')

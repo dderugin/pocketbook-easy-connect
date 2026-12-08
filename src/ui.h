@@ -13,6 +13,9 @@ typedef enum {
     UI_EDIT_PASSIVE_MIN,
     UI_EDIT_PASSIVE_MAX,
     UI_EDIT_FTP_ROOT,
+    UI_EDIT_WEB_PORT,
+    UI_EDIT_WEB_ROOT,
+    UI_EDIT_WEB_USER,
     UI_EDIT_PASSWORD,
     UI_EDIT_PASSWORD_CONFIRM
 } ui_edit_field;
@@ -46,6 +49,7 @@ typedef struct {
     ec_services services;
     bool services_open;
     ui_tab active_tab;
+    bool showing_settings;
     ui_fonts fonts;
     ui_toolbar toolbar;
     ui_editor editor;
@@ -63,12 +67,17 @@ typedef struct {
     int screen_width, screen_height;
 } ui_app;
 
+static inline const char *ui_tab_label(ui_tab tab) {
+    return tab == UI_TAB_SSH ? "SSH" : tab == UI_TAB_FTP ? "FTP" : "WEB";
+}
+
 static inline const char *ui_service_name(ui_tab tab) {
-    return tab == UI_TAB_SSH ? "ssh" : "ftp";
+    return tab == UI_TAB_SSH ? "ssh" : tab == UI_TAB_FTP ? "ftp" : "web";
 }
 
 static inline bool ui_is_running(const ui_app *app, ui_tab tab) {
-    return tab == UI_TAB_SSH ? app->services.ssh != 0 : app->services.ftp != 0;
+    return tab == UI_TAB_SSH ? app->services.ssh != 0 :
+           tab == UI_TAB_FTP ? app->services.ftp != 0 : app->services.web != 0;
 }
 
 void ui_update_check(ui_app *);

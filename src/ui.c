@@ -64,7 +64,9 @@ static void update_fingerprint(void) {
 
 static bool selected_service_is_editable(void) {
     if (ui_is_running(&app, app.active_tab)) {
-        notify("Stop this daemon before changing its settings.");
+        char message[64];
+        snprintf(message, sizeof message, "Stop %s to edit these settings.", ui_tab_label(app.active_tab));
+        notify(message);
         return false;
     }
     return true;
@@ -100,6 +102,15 @@ static void select_access_type(ui_control_id control) {
     case UI_FTP_ANONYMOUS:
         candidate.ftp_auth = EC_FTP_ANONYMOUS;
         break;
+    case UI_WEB_CODE:
+        candidate.web_auth = EC_WEB_CODE;
+        break;
+    case UI_WEB_BASIC:
+        candidate.web_auth = EC_WEB_BASIC;
+        break;
+    case UI_WEB_NO_AUTH:
+        candidate.web_auth = EC_WEB_NONE;
+        break;
     default:
         return;
     }
@@ -129,6 +140,10 @@ static void begin_edit(ui_edit_field field) {
         title = "FTP port";
         snprintf(buffer, capacity, "%u", app.config.ftp_port);
         break;
+    case UI_EDIT_WEB_PORT:
+        title = "WEB port";
+        snprintf(buffer, capacity, "%u", app.config.web_port);
+        break;
     case UI_EDIT_PASSIVE_MIN:
         title = "First passive port";
         snprintf(buffer, capacity, "%u", app.config.pasv_min);
@@ -140,6 +155,17 @@ static void begin_edit(ui_edit_field field) {
     case UI_EDIT_FTP_ROOT:
         title = "FTP starting folder";
         snprintf(buffer, capacity, "%s", app.config.ftp_root);
+        flags = 0;
+        break;
+    case UI_EDIT_WEB_ROOT:
+        title = "WEB shared folder";
+        snprintf(buffer, capacity, "%s", app.config.web_root);
+        flags = 0;
+        break;
+    case UI_EDIT_WEB_USER:
+        title = "WEB username";
+        capacity = sizeof app.config.web_user;
+        snprintf(buffer, capacity, "%s", app.config.web_user);
         flags = 0;
         break;
     case UI_EDIT_PASSWORD:
@@ -214,12 +240,18 @@ static bool parse_edited_port(const char *value, unsigned *port) {
 
 static void apply_setting_edit(ui_edit_field field, const char *value) {
     ec_config candidate = app.config;
-    if (field == UI_EDIT_FTP_ROOT) {
-        if (strlen(value) >= sizeof candidate.ftp_root) {
+    if (field == UI_EDIT_WEB_USER) {
+        if (strlen(value) >= sizeof candidate.web_user) {
+            notify("WEB username is too long.");
+            return;
+        }
+        strcpy(candidate.web_user, value);
+    } else if (field == UI_EDIT_FTP_ROOT || field == UI_EDIT_WEB_ROOT) {
+        if (strlen(value) >= EC_PATH) {
             notify("Folder path is too long.");
             return;
         }
-        strcpy(candidate.ftp_root, value);
+        strcpy(field == UI_EDIT_WEB_ROOT ? candidate.web_root : candidate.ftp_root, value);
     } else {
         unsigned port;
         if (!parse_edited_port(value, &port)) {
@@ -231,6 +263,9 @@ static void apply_setting_edit(ui_edit_field field, const char *value) {
             break;
         case UI_EDIT_FTP_PORT:
             candidate.ftp_port = port;
+            break;
+        case UI_EDIT_WEB_PORT:
+            candidate.web_port = port;
             break;
         case UI_EDIT_PASSIVE_MIN:
             candidate.pasv_min = port;
@@ -279,8 +314,9 @@ static void start_selected_service(void) {
         notify("Add a .pub key at the path shown, or select Password and set one.");
         return;
     }
-    bool needs_password = app.active_tab == UI_TAB_SSH ? app.config.auth != EC_KEYS
-                                                      : app.config.ftp_auth == EC_FTP_PASSWORD;
+    bool needs_password = (app.active_tab == UI_TAB_SSH && app.config.auth != EC_KEYS) ||
+                          (app.active_tab == UI_TAB_FTP && app.config.ftp_auth == EC_FTP_PASSWORD) ||
+                          (app.active_tab == UI_TAB_WEB && app.config.web_auth == EC_WEB_BASIC);
     if (needs_password && !ec_has_password(&app.config, ui_service_name(app.active_tab))) {
         notify("Set a password, then press Start again.");
         begin_edit(UI_EDIT_PASSWORD);
@@ -296,7 +332,7 @@ static void start_selected_service(void) {
         notify(ec_last_error());
         return;
     }
-    notify("Daemon started.");
+    notify("");
     if (app.active_tab == UI_TAB_SSH) {
         update_fingerprint();
     }
@@ -309,7 +345,7 @@ static void stop_selected_service(void) {
     if (ec_background_stop(&app.config, &app.services, ui_service_name(app.active_tab))) {
         notify(ec_last_error());
     } else {
-        notify("Daemon stopped.");
+        notify("");
     }
 }
 
@@ -367,7 +403,7 @@ static int wifi_connect_finished(int result) {
     app.wifi_connecting = false;
     app.modal = false;
     for (ui_tab tab = UI_TAB_SSH; tab < UI_TAB_COUNT; ++tab) {
-        set_notice(tab, result == 0 ? "Wi-Fi connected."
+        set_notice(tab, result == 0 ? ""
                                     : "Wi-Fi connection cancelled or failed. Tap Connect Wi-Fi to retry.");
     }
     redraw();
@@ -394,15 +430,29 @@ static void activate_control(ui_control_id control) {
     switch (control) {
     case UI_SSH_TAB:
         app.active_tab = UI_TAB_SSH;
+        app.showing_settings = false;
         break;
     case UI_FTP_TAB:
         app.active_tab = UI_TAB_FTP;
+        app.showing_settings = false;
         break;
-    case UI_START:
-        start_selected_service();
+    case UI_WEB_TAB:
+        app.active_tab = UI_TAB_WEB;
+        app.showing_settings = false;
         break;
-    case UI_STOP:
-        stop_selected_service();
+    case UI_SERVICE_SETTINGS:
+        app.showing_settings = true;
+        break;
+    case UI_SERVICE_DONE:
+        app.showing_settings = false;
+        break;
+    case UI_SERVICE_TOGGLE:
+        if (ui_is_running(&app, app.active_tab))
+            stop_selected_service();
+        else if (read_device_address(app.device_address, sizeof app.device_address))
+            start_selected_service();
+        else
+            connect_wifi();
         break;
     case UI_CONNECT_WIFI:
         connect_wifi();
@@ -412,6 +462,9 @@ static void activate_control(ui_control_id control) {
     case UI_SSH_BOTH:
     case UI_FTP_PASSWORD:
     case UI_FTP_ANONYMOUS:
+    case UI_WEB_CODE:
+    case UI_WEB_BASIC:
+    case UI_WEB_NO_AUTH:
         select_access_type(control);
         break;
     case UI_SSH_PORT:
@@ -419,6 +472,15 @@ static void activate_control(ui_control_id control) {
         break;
     case UI_FTP_PORT:
         begin_edit(UI_EDIT_FTP_PORT);
+        break;
+    case UI_WEB_PORT:
+        begin_edit(UI_EDIT_WEB_PORT);
+        break;
+    case UI_WEB_ROOT:
+        begin_edit(UI_EDIT_WEB_ROOT);
+        break;
+    case UI_WEB_USER:
+        begin_edit(UI_EDIT_WEB_USER);
         break;
     case UI_FTP_PASSIVE_MIN:
         begin_edit(UI_EDIT_PASSIVE_MIN);
@@ -431,6 +493,7 @@ static void activate_control(ui_control_id control) {
         break;
     case UI_SSH_SET_PASSWORD:
     case UI_FTP_SET_PASSWORD:
+    case UI_WEB_SET_PASSWORD:
         begin_edit(UI_EDIT_PASSWORD);
         break;
     case UI_CHECK_UPDATES:
@@ -472,12 +535,9 @@ static void handle_pointer_up(int screen_x, int screen_y) {
         int logical_x = screen_x * UI_CANVAS_WIDTH / app.screen_width;
         int logical_y = UI_BODY_TOP + (screen_y - app.toolbar.height) *
                         (UI_CANVAS_HEIGHT - UI_BODY_TOP) / (app.screen_height - app.toolbar.height);
-        control = ui_hit_test(app.active_tab, &app.config, logical_x, logical_y);
+        control = ui_hit_test(app.active_tab, &app.config, app.showing_settings, logical_x, logical_y);
     }
-    if (!app.network_available && control != UI_SSH_TAB && control != UI_FTP_TAB &&
-        control != UI_CONNECT_WIFI && control != UI_STOP && control != UI_EXIT && control != UI_SAVE_DIAGNOSTICS && control != UI_REFRESH_LIBRARY && control != UI_CHECK_UPDATES && control != UI_VERSION) {
-        return;
-    }
+    if (control == UI_CONTROL_NONE) return;
     activate_control(control);
     if (control != UI_EXIT) {
         redraw();
@@ -489,6 +549,7 @@ static void refresh_status(void) {
     bool library_changed = poll_library();
     pid_t previous_ssh = app.services.ssh;
     pid_t previous_ftp = app.services.ftp;
+    pid_t previous_web = app.services.web;
     (void)ec_background_poll(&app.config, &app.services);
     if (previous_ssh && !app.services.ssh) {
         set_notice(UI_TAB_SSH, "SSH exited. Check its log for details.");
@@ -496,10 +557,13 @@ static void refresh_status(void) {
     if (previous_ftp && !app.services.ftp) {
         set_notice(UI_TAB_FTP, "FTP exited. Check its log for details.");
     }
+    if (previous_web && !app.services.web) {
+        set_notice(UI_TAB_WEB, "WEB stopped unexpectedly. Tap Start to try again.");
+    }
     char address[sizeof app.device_address];
     read_device_address(address, sizeof address);
     if (app.foreground && (library_changed || previous_ssh != app.services.ssh ||
-        previous_ftp != app.services.ftp || strcmp(address, app.device_address))) {
+        previous_ftp != app.services.ftp || previous_web != app.services.web || strcmp(address, app.device_address))) {
         redraw();
     }
     if (app.foreground || app.library_refresh || app.library_handoff) {
@@ -628,7 +692,12 @@ static int handle_event(int type, int parameter1, int parameter2) {
         break;
     case EVT_KEYPRESS:
         if (parameter1 == KEY_BACK) {
-            CloseApp();
+            if (app.showing_settings && !app.modal && app.editor.field == UI_EDIT_NONE) {
+                app.showing_settings = false;
+                redraw();
+            } else {
+                CloseApp();
+            }
         }
         break;
     case EVT_HIDE:
