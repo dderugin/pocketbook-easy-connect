@@ -55,7 +55,7 @@ Model IDs and platform distinctions were checked against the
 [KOReader PocketBook device registry](https://github.com/koreader/koreader/blob/master/frontend/device/pocketbook/device.lua);
 current products are listed in the [PocketBook catalog](https://products.pocketbook.ch/).
 
-The shared package version is **0.3.3**. Known models use API-based firmware
+The shared package version is **0.4.0**. Known models use API-based firmware
 admission, matching the shared CoolReader policy: firmware patch/build numbers
 are not an exact-version whitelist. The latest known API level at or below the
 installed firmware is selected (6.10/6.11); unknown models and API levels below
@@ -93,7 +93,7 @@ have limited physical SSH/FTP evidence, which does not validate this binary.
 
 ## Wi-Fi updates
 
-The top bar in version 0.3.2 has native **Check for updates** (two circular arrows)
+The top bar has native **Check for updates** (two circular arrows)
 and **Version** (information) icons in every tab. Connect to Wi-Fi, choose Check for updates, and confirm Download
 when a newer compatible version is available. The download uses HTTPS with
 certificate verification; a SHA-256 check and package/model/API checks run before
@@ -123,25 +123,19 @@ of the reader's Library. Wi-Fi updates use the same release ZIP as USB installs.
 
 ## Screenshots and controls
 
-UI previews rendered from the 0.3.2 application code with the native PocketBook
-toolbar and font. These show a Touch HD 3-sized layout; they are not
-physical-device captures. Layout and firmware styling can vary by reader.
-The address `192.0.2.1` and account `ec-build` are examples; use the values
-shown on your device.
-
-| SSH tab | FTP tab |
+| WEB tab on a Touch HD 3 | File manager in a browser |
 | --- | --- |
-| [![SSH tab with service controls, authentication choices and connection details](docs/screenshots/0.3.2/ssh.png)](docs/screenshots/0.3.2/ssh.png) | [![FTP tab with service controls, password access, ports and starting folder](docs/screenshots/0.3.2/ftp.png)](docs/screenshots/0.3.2/ftp.png) |
+| [![WEB tab running on a PocketBook Touch HD 3, with the address and access code obscured](docs/screenshots/0.4.0/pb632-web.png)](docs/screenshots/0.4.0/pb632-web.png) | [![Easy Connect browser file manager with folder search and upload controls](docs/screenshots/0.4.0/browser-files.png)](docs/screenshots/0.4.0/browser-files.png) |
 
-The toolbar has **Home** and **Connect Wi-Fi** on the left, then **Refresh Library**, **Save diagnostics**,
-**Check for updates** and **Version** on the right. Home closes the interface and starts a Library
-refresh. Running services continue. Reopen Easy Connect and press
-**Stop** in the corresponding tab to end a service. The previews show both
-services stopped; SSH “Key or password” is an example selection.
+Use the address and access code shown on your own reader. The toolbar has
+**Home** and **Connect Wi-Fi** on the left, then **Refresh Library**, **Save diagnostics**,
+**Check for updates** and **Version** on the right. Home closes the interface
+and starts a Library refresh. Reopen Easy Connect and press **Stop** in the
+corresponding tab to end a running service.
 
-Select either image to view it at full size. See the
-[web manual](https://readertools.eu/easy-connect/manual/)
-for installation and connection steps.
+See the [web manual](https://readertools.eu/easy-connect/manual/#web) for browser
+sharing, [SSH and secure file transfers](https://readertools.eu/easy-connect/manual/#ssh),
+and [FTP](https://readertools.eu/easy-connect/manual/#ftp).
 
 ## Implemented
 
@@ -256,8 +250,8 @@ the launcher applies the firmware executable-stack compatibility setting.
 
 Outputs:
 
-- `dist/easy-connect-pocketbook-armv7-softfp-0.3.3.zip`
-- `dist/easy-connect-pocketbook-armv7-softfp-0.3.3-sources.zip`
+- `dist/easy-connect-pocketbook-armv7-softfp-0.4.0.zip`
+- `dist/easy-connect-pocketbook-armv7-softfp-0.4.0-sources.zip`
 - Their `.sha256` files.
 
 The install ZIP still contains only seven runtime files: the launcher, five

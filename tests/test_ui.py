@@ -76,7 +76,7 @@ class UITests(unittest.TestCase):
 
     def test_version_and_update_check_remain_available_offline(self):
         result = self.run_ui(['press version', 'dialog 1', 'press check-updates', 'dialog 1'], address='')
-        self.assertIn('DIALOG Version: Easy Connect 0.3.3', result.stdout)
+        self.assertIn('DIALOG Version: Easy Connect 0.4.0', result.stdout)
         self.assertIn('Tap Connect Wi-Fi', result.stdout)
 
     def test_cancel_update_preserves_installation_and_clears_lock(self):

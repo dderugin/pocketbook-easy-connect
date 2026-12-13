@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-13
 
 - Add SFTP and SCP to the SSH tab. Modern OpenSSH clients can transfer files
   with `scp` using its default SFTP transport, and legacy SCP is also supported.
@@ -13,6 +13,10 @@
   username and password, or no authentication.
 - Browse, upload, download, rename and remove items, create folders, and download
   folders as ZIP archives.
+
+Validation: automated browser and SSH/SFTP/SCP integration tests and checks against
+five pinned PocketBook firmware versions. The screenshots show the WEB tab on a
+Touch HD 3 and the browser file manager.
 
 ## 0.3.3 — 2026-11-23
 
