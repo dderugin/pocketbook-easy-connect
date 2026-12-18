@@ -26,6 +26,13 @@ static void notify(const char *message) {
     set_notice(app.active_tab, message);
 }
 
+static bool poll_controller(void) {
+    const char *error = ec_background_poll(&app.config, &app.services) ? ec_last_error() : "";
+    if (!strncmp(app.controller_error, error, sizeof app.controller_error - 1)) return false;
+    snprintf(app.controller_error, sizeof app.controller_error, "%s", error);
+    return true;
+}
+
 static bool read_device_address(char *out, size_t size) {
 #ifdef EC_UI_TEST
     const char *address = getenv("EC_UI_ADDRESS");
@@ -63,6 +70,7 @@ static void update_fingerprint(void) {
 }
 
 static bool selected_service_is_editable(void) {
+    if (*app.controller_error) return false;
     if (ui_is_running(&app, app.active_tab)) {
         char message[64];
         snprintf(message, sizeof message, "Stop %s to edit these settings.", ui_tab_label(app.active_tab));
@@ -287,6 +295,8 @@ static void keyboard_result(char *value) {
     if (!value) {
         clear_password_buffers();
         notify("Edit cancelled.");
+    } else if (*app.controller_error) {
+        clear_password_buffers();
     } else {
         switch (field) {
         case UI_EDIT_PASSWORD:
@@ -447,6 +457,7 @@ static void activate_control(ui_control_id control) {
         app.showing_settings = false;
         break;
     case UI_SERVICE_TOGGLE:
+        if (*app.controller_error) break;
         if (ui_is_running(&app, app.active_tab))
             stop_selected_service();
         else if (read_device_address(app.device_address, sizeof app.device_address))
@@ -521,7 +532,7 @@ static void handle_pointer_up(int screen_x, int screen_y) {
     if (app.modal || app.editor.field != UI_EDIT_NONE) {
         return;
     }
-    (void)ec_background_poll(&app.config, &app.services);
+    bool controller_changed = poll_controller();
     ui_control_id control = UI_CONTROL_NONE;
     if (screen_y < app.toolbar.height) {
         const ui_control_id actions[] = {UI_EXIT, UI_CONNECT_WIFI, UI_REFRESH_LIBRARY, UI_SAVE_DIAGNOSTICS,
@@ -537,7 +548,10 @@ static void handle_pointer_up(int screen_x, int screen_y) {
                         (UI_CANVAS_HEIGHT - UI_BODY_TOP) / (app.screen_height - app.toolbar.height);
         control = ui_hit_test(app.active_tab, &app.config, app.showing_settings, logical_x, logical_y);
     }
-    if (control == UI_CONTROL_NONE) return;
+    if (control == UI_CONTROL_NONE) {
+        if (controller_changed) redraw();
+        return;
+    }
     activate_control(control);
     if (control != UI_EXIT) {
         redraw();
@@ -550,7 +564,7 @@ static void refresh_status(void) {
     pid_t previous_ssh = app.services.ssh;
     pid_t previous_ftp = app.services.ftp;
     pid_t previous_web = app.services.web;
-    (void)ec_background_poll(&app.config, &app.services);
+    bool controller_changed = poll_controller();
     if (previous_ssh && !app.services.ssh) {
         set_notice(UI_TAB_SSH, "SSH exited. Check its log for details.");
     }
@@ -562,7 +576,7 @@ static void refresh_status(void) {
     }
     char address[sizeof app.device_address];
     read_device_address(address, sizeof address);
-    if (app.foreground && (library_changed || previous_ssh != app.services.ssh ||
+    if (app.foreground && (library_changed || controller_changed || previous_ssh != app.services.ssh ||
         previous_ftp != app.services.ftp || previous_web != app.services.web || strcmp(address, app.device_address))) {
         redraw();
     }
@@ -670,7 +684,7 @@ static int handle_event(int type, int parameter1, int parameter2) {
         app.screen_width = ScreenWidth();
         app.screen_height = ScreenHeight();
         if (!ui_prepare_toolbar(&app)) { CloseApp(); break; }
-        (void)ec_background_poll(&app.config, &app.services);
+        poll_controller();
         app.foreground = true;
         app.library_handoff = false;
         poll_library();
@@ -729,9 +743,11 @@ int main(void) {
         root = getenv("EC_UI_ROOT");
     }
 #endif
-    if (ec_config_load(&app.config, root) || ec_background_poll(&app.config, &app.services)) {
+    if (ec_config_load(&app.config, root)) {
         return 1;
     }
+    /* A USB upgrade can leave an older controller serving active transfers. */
+    poll_controller();
     app.services_open = true;
     app.ftp_rootless = geteuid() != 0;
     struct passwd *user = getpwuid(geteuid());

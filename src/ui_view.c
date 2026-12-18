@@ -131,13 +131,14 @@ static const char *password_status(const ui_app *app) {
 static void draw_home(const ui_app *app) {
     const ec_config *config = &app->config;
     ui_tab tab = app->active_tab;
-    bool running = ui_is_running(app, tab);
+    bool available = !*app->controller_error;
+    bool running = available && ui_is_running(app, tab);
     const char *title = tab == UI_TAB_SSH ? "SSH remote access" :
                         tab == UI_TAB_FTP ? "FTP file transfer" : "Browser file access";
     draw_text(UI_TEXT_SERVICE_TITLE, title, app->fonts.title);
     ui_rect status = ui_text_bounds(UI_TEXT_SERVICE_STATUS);
     draw_box(status, running, BLACK);
-    draw_aligned(status, running ? "RUNNING" : "STOPPED", app->fonts.small,
+    draw_aligned(status, !available ? "UNKNOWN" : running ? "RUNNING" : "STOPPED", app->fonts.small,
                  running ? WHITE : BLACK, ALIGN_CENTER | VALIGN_MIDDLE);
 
     draw_box(ui_text_bounds(UI_TEXT_CONNECTION_CARD), false, BLACK);
@@ -201,11 +202,13 @@ static void draw_home(const ui_app *app) {
     draw_text(UI_TEXT_CONNECTION_HINT, hint, app->fonts.body);
 
     char action[24];
-    if (running || app->network_available)
+    if (!available)
+        snprintf(action, sizeof action, "Unavailable");
+    else if (running || app->network_available)
         snprintf(action, sizeof action, "%s %s", running ? "Stop" : "Start", ui_tab_label(tab));
     else
         snprintf(action, sizeof action, "Connect Wi-Fi");
-    draw_button(UI_SERVICE_TOGGLE, action, app->fonts.title, true, true);
+    draw_button(UI_SERVICE_TOGGLE, action, app->fonts.title, available, available);
     draw_button(UI_SERVICE_SETTINGS, "Settings", app->fonts.body, false, true);
 
     const char *summary_label = tab == UI_TAB_SSH ? "Device fingerprint" :
@@ -292,7 +295,7 @@ static void draw_web_settings(const ui_app *app, bool editable) {
 
 static void draw_settings(const ui_app *app) {
     ui_tab tab = app->active_tab;
-    bool editable = !ui_is_running(app, tab);
+    bool editable = !*app->controller_error && !ui_is_running(app, tab);
     char title[32];
     snprintf(title, sizeof title, "%s settings", ui_tab_label(tab));
     draw_text(UI_TEXT_SETTINGS_TITLE, title, app->fonts.title);
@@ -306,7 +309,7 @@ static void draw_settings(const ui_app *app) {
 }
 
 static void draw_footer(const ui_app *app) {
-    const char *notice = app->notices[app->active_tab];
+    const char *notice = *app->controller_error ? app->controller_error : app->notices[app->active_tab];
     char message[64];
     if (!*notice && ui_is_running(app, app->active_tab)) {
         const char *service = ui_tab_label(app->active_tab);

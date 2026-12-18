@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.1 — 2026-12-18
+
+**Install this release over USB once** to replace `applications/EasyConnect.app`.
+Extract the full install ZIP into the reader’s USB storage root and replace
+matching files. This preserves saved settings, passwords and SSH host keys.
+
+- Start a confirmed Wi-Fi installation even when InkView exits before returning
+  the updater’s restart status. The installer still verifies the staged package
+  and preserves the previous version for recovery.
+- Open Easy Connect after a USB upgrade when an older background controller is
+  still running. Show a restart message and restore the service controls once
+  the old controller exits, leaving active transfers alone.
+
 ## 0.4.0 — 2026-12-13
 
 - Add SFTP and SCP to the SSH tab. Modern OpenSSH clients can transfer files

@@ -54,6 +54,7 @@ typedef struct {
     ui_toolbar toolbar;
     ui_editor editor;
     char notices[UI_TAB_COUNT][UI_NOTICE_CAPACITY];
+    char controller_error[UI_NOTICE_CAPACITY];
     char fingerprint[UI_FINGERPRINT_CAPACITY];
     char device_address[64];
     char ssh_user[64];

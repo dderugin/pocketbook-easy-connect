@@ -4,9 +4,12 @@ from pathlib import Path
 import json
 import hashlib
 import os
+import socketserver
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from ui_test_support import wait_exit_scan
@@ -65,6 +68,57 @@ class UITests(unittest.TestCase):
                                 firmware='U' + device['model'] + '.6.10.9999', width=width, height=height)
                     self.assertIn('SSH remote access', text.read_text())
 
+    def test_usb_upgrade_opens_while_legacy_controller_is_running(self):
+        control = Path(f'/tmp/easy-connect-{os.geteuid()}/control.sock')
+        control.parent.mkdir(mode=0o700, exist_ok=True)
+        requests = []
+
+        class LegacyController(socketserver.StreamRequestHandler):
+            def handle(self):
+                # The 0.3.3 controller closes requests with an unfamiliar magic value.
+                self.request.settimeout(2)
+                magic, operation = struct.unpack('=II', self.rfile.read(8))
+                self.rfile.read(4096)
+                requests.append((magic, operation))
+
+        self.root = self.root / 'installation'
+        self.root.mkdir()
+        config = self.root / 'easy-connect.conf'
+        config.write_text('auth=password\n')
+        stage = self.root.with_name('installation-ota-new')
+        stage.mkdir()
+        ready = stage / '.ready'
+        ready.write_text('EC-OTA-SHARED-1\npocketbook-armv7-softfp\n99.0.0\n' + 'a' * 64 + '\n629 610\n')
+        device = dict(model='PB629', firmware='U629.6.11.2020', width=758, height=1024)
+        home, settings, recovered = (self.root / name for name in ('home.txt', 'settings.txt', 'recovered.txt'))
+        with socketserver.UnixStreamServer(str(control), LegacyController) as controller:
+            control.chmod(0o600)
+            inode = control.stat().st_ino
+            worker = threading.Thread(target=controller.serve_forever, kwargs={'poll_interval': .02})
+            worker.start()
+            try:
+                result = self.run_ui(['press service-toggle', f'text {home}', 'press settings',
+                                      'press ssh-port', f'text {settings}'], **device)
+                self.assertIn('SSH remote access', home.read_text())
+                self.assertIn('UNKNOWN', home.read_text())
+                self.assertIn('restart the reader', home.read_text())
+                self.assertIn('SSH settings', settings.read_text())
+                self.assertNotIn('KEYBOARD', result.stdout)
+                self.assertFalse((stage / '.install').exists())
+                self.assertEqual(control.stat().st_ino, inode)
+                self.assertTrue(requests)
+                self.assertTrue(all(magic != 0x45434731 and operation == 1 for magic, operation in requests), requests)
+            finally:
+                controller.shutdown()
+                worker.join()
+                control.unlink(missing_ok=True)
+
+        self.assertEqual(config.read_text(), 'auth=password\n')
+        ready.unlink()
+        self.run_ui([f'text {recovered}'], **device)
+        self.assertIn('Start SSH', recovered.read_text())
+        self.assertNotIn('restart the reader', recovered.read_text())
+
     def test_unknown_models_and_old_or_invalid_firmware_do_not_start_ui(self):
         for model, firmware in (("PB1030", "U1030.6.11.1"), ("PB743g", "U743g.6.9.1"),
                                 ("PB743K3", "U743k3.6.8.3671"), ("PB632", "invalid")):
@@ -76,7 +130,7 @@ class UITests(unittest.TestCase):
 
     def test_version_and_update_check_remain_available_offline(self):
         result = self.run_ui(['press version', 'dialog 1', 'press check-updates', 'dialog 1'], address='')
-        self.assertIn('DIALOG Version: Easy Connect 0.4.0', result.stdout)
+        self.assertIn('DIALOG Version: Easy Connect 0.4.1', result.stdout)
         self.assertIn('Tap Connect Wi-Fi', result.stdout)
 
     def test_cancel_update_preserves_installation_and_clears_lock(self):

@@ -228,7 +228,8 @@ bool ui_update_on_start(ui_app *app) {
     ec_update_release release;
     if (ec_update_pending(&app->config, GetDeviceModel(), GetSoftwareVersion(), &release))
         return false;
-    if (!getenv("EC_UPDATE_SKIP") && !app->services.ssh && !app->services.ftp && !app->services.web &&
+    if (!getenv("EC_UPDATE_SKIP") && !*app->controller_error &&
+        !app->services.ssh && !app->services.ftp && !app->services.web &&
         !ec_update_request(&app->config, GetDeviceModel(), GetSoftwareVersion())) {
         app->restart_update = true;
         return true;

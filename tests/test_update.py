@@ -45,6 +45,13 @@ class UpdateTests(unittest.TestCase):
         (self.root/'state').mkdir();(self.root/'state/password.hash').write_text('private verifier')
         (self.root/'state/host_ed25519').write_text('private host key')
         (self.root/'ui.log').write_text('diagnostic evidence')
+
+    def run_launcher(self):
+        launcher = self.directory / 'launcher'
+        launcher.write_text((PROJECT / 'data/EasyConnect.app').read_text().replace('/mnt/ext1', str(self.storage)))
+        result = subprocess.run(['sh', str(launcher)], capture_output=True, text=True, timeout=25)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_semver_numeric_and_invalid_versions(self):
         for a,b,expected in [('0.3.10','0.3.2',0),('1.0.0','0.99.99',0),('0.3.0','0.3.0',1),('0.2.9','0.3.0',1),('01.0.0','0.3.0',1),('1.2','0.3.0',1),('1.2.3.4','0.3.0',1),('1.2.3-beta','0.3.0',1),('9999999.0.0','0.3.0',1)]:
             self.assertEqual(subprocess.run([str(BINARY),'newer',a,b]).returncode,expected,(a,b))
@@ -130,17 +137,42 @@ class UpdateTests(unittest.TestCase):
             result=self.run_controller('update-install',expected=1)
         self.assertIn('Stop both SSH and FTP',result.stderr);self.assertFalse((self.root/'.ota-first-run').exists())
     def test_production_launcher_rolls_back_unbootable_update_using_old_helper(self):
+        self.check_launcher_install_and_rollback(75)
+
+    def test_launcher_honors_staged_install_request_when_inkview_exits_zero(self):
+        self.check_launcher_install_and_rollback(0)
+
+    def check_launcher_install_and_rollback(self, exit_status):
         self.old_install();self.stage()
         # An ARM payload cannot boot on the host. This exercises real rollback after failed exec.
         flag=self.root/'old-ui-ran'
-        script=f'#!/bin/sh\nif [ ! -f "{flag}" ]; then touch "{flag}"; exit 75; fi\nexit 0\n'
+        script=f'#!/bin/sh\nif [ ! -f "{flag}" ]; then touch "{flag}"; exit {exit_status}; fi\nexit 0\n'
         (self.root/'bin/easy-connect.app').write_text(script)
-        launcher=self.directory/'launcher';launcher.write_text((PROJECT/'data/EasyConnect.app').read_text().replace('/mnt/ext1',str(self.storage)))
-        result=subprocess.run(['sh',str(launcher)],capture_output=True,text=True,timeout=25)
-        self.assertEqual(result.returncode,0,result.stderr)
+        self.run_launcher()
         self.assertEqual((self.root/'bin/easy-connect.app').read_text(),script)
         self.assertTrue(Path(str(self.root)+'-ota-failed/.ota-first-run').exists())
         self.assertEqual((self.root/'state/host_ed25519').read_text(),'private host key')
+
+    def test_launcher_leaves_download_without_install_request_staged(self):
+        self.old_install()
+        self.run_driver('stage')
+        self.run_launcher()
+        stage = Path(str(self.root) + '-ota-new')
+        self.assertTrue((stage / '.ready').exists())
+        self.assertFalse(Path(str(self.root) + '-ota-old').exists())
+
+    def test_launcher_does_not_retry_rejected_install_request_in_a_loop(self):
+        self.old_install()
+        self.stage()
+        stage = Path(str(self.root) + '-ota-new')
+        with (stage / 'package.zip').open('ab') as package:
+            package.write(b'damage')
+        self.run_launcher()
+        log = (self.root / 'ui.log').read_text()
+        self.assertEqual(log.count('Update checksum mismatch'), 1)
+        self.assertTrue((stage / '.install').exists())
+        self.assertFalse(Path(str(self.root) + '-ota-old').exists())
+
     def test_launcher_recovers_interrupted_directory_switch(self):
         self.old_install();self.root.rename(str(self.root)+'-ota-old')
         launcher=self.directory/'launcher';launcher.write_text((PROJECT/'data/EasyConnect.app').read_text().replace('/mnt/ext1',str(self.storage)))

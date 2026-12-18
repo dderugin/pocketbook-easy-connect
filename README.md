@@ -55,7 +55,7 @@ Model IDs and platform distinctions were checked against the
 [KOReader PocketBook device registry](https://github.com/koreader/koreader/blob/master/frontend/device/pocketbook/device.lua);
 current products are listed in the [PocketBook catalog](https://products.pocketbook.ch/).
 
-The shared package version is **0.4.0**. Known models use API-based firmware
+The shared package version is **0.4.1**. Known models use API-based firmware
 admission, matching the shared CoolReader policy: firmware patch/build numbers
 are not an exact-version whitelist. The latest known API level at or below the
 installed firmware is selected (6.10/6.11); unknown models and API levels below
@@ -93,6 +93,12 @@ have limited physical SSH/FTP evidence, which does not validate this binary.
 
 ## Wi-Fi updates
 
+**Install 0.4.1 over USB once.** Extract the install ZIP into the reader’s USB
+storage root and replace matching files. This replaces `applications/EasyConnect.app`
+with a launcher that can finish Wi-Fi updates on firmware where the old launcher
+left them staged. The ZIP preserves saved settings, passwords and SSH host keys.
+Future Wi-Fi updates keep the replacement launcher in place.
+
 The top bar has native **Check for updates** (two circular arrows)
 and **Version** (information) icons in every tab. Connect to Wi-Fi, choose Check for updates, and confirm Download
 when a newer compatible version is available. The download uses HTTPS with
@@ -114,12 +120,9 @@ interrupted directory switch and uses the previous controller to roll back if
 the updated interface fails its first run. It does not restart services after an
 update. Save diagnostics and check `ui.log` if installation fails.
 
-**Install 0.3.0 or later over USB once** to obtain the updater and stable launcher; 0.2.x
-cannot update itself. Later releases use the shared Wi-Fi channel. The stable
-launcher remains in place during Wi-Fi updates; a release that needs a different
-bootstrap must explicitly require USB installation. The seven-file install ZIP
-stores its version/family/API registry in the ZIP comment, keeping metadata out
-of the reader's Library. Wi-Fi updates use the same release ZIP as USB installs.
+The seven-file install ZIP stores its version, family and API registry in the
+ZIP comment, keeping metadata out of the reader’s Library. Releases available
+through the Wi-Fi channel use the same ZIP as USB installs.
 
 ## Screenshots and controls
 
@@ -250,8 +253,8 @@ the launcher applies the firmware executable-stack compatibility setting.
 
 Outputs:
 
-- `dist/easy-connect-pocketbook-armv7-softfp-0.4.0.zip`
-- `dist/easy-connect-pocketbook-armv7-softfp-0.4.0-sources.zip`
+- `dist/easy-connect-pocketbook-armv7-softfp-0.4.1.zip`
+- `dist/easy-connect-pocketbook-armv7-softfp-0.4.1-sources.zip`
 - Their `.sha256` files.
 
 The install ZIP still contains only seven runtime files: the launcher, five
